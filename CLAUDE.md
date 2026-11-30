@@ -195,6 +195,7 @@ deux validations.
 | — | Surveillance — **`overdueWithGrace`** (délai de grâce au démarrage du battement de cœur, préfixe en paramètre ; Albiez branche son battement) | `le-douanier` | `v3.38.0` |
 | — | Disponibilités — **libre juste avant / après** (`nearbyFreeRanges`, état `nearby` et prop `nearby` d'`EventBookingCTA`, libellés `nearby*`) | `le-douanier` | `v3.39.0` |
 | — | Disponibilités — libellé facultatif **`nearbyStay(nights, side)`** : le séjour pré-rempli de l'état `nearby` présenté comme un minimum | `le-douanier` | `v3.40.0` |
+| — | Prix — **grille renouvelée sur changement** (`buildPriceGrid({ previous, renewal: { changedAt, maxAgeHours } })`) : un site qui sait quand ses prix sont écrits ne redemande que les prix antérieurs à l'écriture (ou plus vieux que le filet) | `le-douanier` | `v3.41.0` |
 | — | Veille des dates d'événements (`lib/events-watch.ts`) | — | `v0.7.0` |
 
 Plan détaillé : `C:\Users\alexa\.claude\plans\cheerful-toasting-rivest.md`.
@@ -1709,6 +1710,19 @@ tout identifiant de plus de 10 / 7 caractères — chez Albiez comme chez Barbus
   `_T`, la boucle des copies de test reviendrait et le départage redeviendrait aveugle.
 - Correctif : aucune signature publique ne change. Les deux sites montent sans modification de code
   (ils n'écrivent aucun code `MSG_` en dur) ; leur `validateTemplates` couvre leurs identifiants.
+
+### v3.41.0 — Grille renouvelée sur changement (2026-11-30)
+
+Barbusse écrit ses prix dans Beds24 à heure fixe depuis le 01/12/2026 (moteur maison) : renouveler la
+grille par âge en continu (72 passages par jour, ~25 prix chacun, soit ~1 800 appels `getroomprice.php`)
+ne sert plus à rien entre deux écritures. Option `BuildPriceGridOptions.renewal = { changedAt, maxAgeHours }`,
+avec `previous` seulement : une cellule `available` relevée **après** `changedAt` (dernière écriture connue,
+`null` = aucune) et plus jeune que `maxAgeHours` est reprise sans appel. Les cellules jamais demandées,
+« complet » ou en échec sont redemandées comme avant (une annulation doit rouvrir la ligne tout de suite) ;
+la disponibilité reste lue à chaque passage. `changedAt` illisible : tout est redemandé. Absente : v3.37.0
+à l'identique (Albiez, dont les prix sont écrits par Beyond à des heures inconnues, ne change rien). Le site
+règle `staleHours` (job et lecture) au-dessus de `maxAgeHours`. Tests : `tests/grille-sur-changement.test.ts`.
+Additif.
 
 ### v3.40.0 — Le séjour proposé se lit comme un minimum (2026-11-21)
 

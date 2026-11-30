@@ -174,6 +174,16 @@ export interface BuildPriceGridOptions {
    * redemandées, la grille servie reste l'ancienne jusqu'à la première grille complète.
    */
   previous?: PriceGrid | null;
+  /**
+   * **Renouvellement sur changement** (v3.41.0), avec `previous` seulement : pour un site qui sait
+   * quand ses prix changent (Barbusse : son moteur les écrit dans Beds24 à heure fixe), une cellule
+   * **avec un prix** (`available`) n'est redemandée que si elle a été relevée **avant `changedAt`**
+   * (dernière écriture connue des prix, `null` = aucune connue), ou si elle a plus de `maxAgeHours`
+   * (filet : une retouche faite à la main dans Beds24). Les cellules jamais demandées, « complet » ou
+   * en échec sont redemandées comme sans cette option (une annulation doit rouvrir une ligne tout de
+   * suite). Absent : renouvellement par âge continu, comme en v3.37.0.
+   */
+  renewal?: { changedAt: string | null; maxAgeHours: number };
 }
 
 /**
@@ -410,6 +420,7 @@ export async function buildPriceGrid(
     clock = Date.now,
     now = new Date(),
     previous,
+    renewal,
   }: BuildPriceGridOptions,
 ): Promise<PriceGrid> {
   // Sans `onAnomaly` : voir l'en-tête. Le reste des dépendances est celui du devis.
@@ -484,6 +495,7 @@ export async function buildPriceGrid(
       timeBudgetMs,
       clock,
       now,
+      renewal,
     });
   }
 
@@ -549,6 +561,23 @@ export async function buildPriceGrid(
 const cellKey = (checkIn: string, checkOut: string, p: Party) => `${checkIn}/${checkOut}/${p.adults}/${p.children}`;
 const isPending = (c: GridCell) => c.status === FAILURE && c.reason === "pending";
 
+/**
+ * Renouvellement sur changement (`BuildPriceGridOptions.renewal`) : un prix relevé après la dernière
+ * écriture connue et plus jeune que `maxAgeHours` est encore celui de Beds24. Seules les cellules
+ * `available` en profitent.
+ */
+function isCurrent(c: GridCell, now: Date, renewal: BuildPriceGridOptions["renewal"]): boolean {
+  if (!renewal || c.status !== "available" || !c.pricedAt) return false;
+  const priced = Date.parse(c.pricedAt);
+  if (!Number.isFinite(priced)) return false;
+  if (renewal.changedAt !== null) {
+    const changed = Date.parse(renewal.changedAt);
+    // Date d'écriture illisible : prudence, on redemande.
+    if (!Number.isFinite(changed) || priced < changed) return false;
+  }
+  return now.getTime() - priced < renewal.maxAgeHours * 3_600_000;
+}
+
 /** Le calcul par âge (`BuildPriceGridOptions.previous`) : voir là. */
 async function renewByAge(
   cfg: StayQuoteConfig,
@@ -565,6 +594,7 @@ async function renewByAge(
     timeBudgetMs?: number;
     clock: () => number;
     now: Date;
+    renewal?: BuildPriceGridOptions["renewal"];
   },
 ): Promise<PriceGrid> {
   const started = o.clock();
@@ -601,6 +631,7 @@ async function renewByAge(
       const prev = before.get(cellKey(row.checkIn, row.checkOut, party));
       const usable = prev && prev.pricedAt && !isPending(prev) ? prev : undefined;
       row.cells[i] = usable ?? { status: FAILURE, reason: "pending" };
+      if (usable && isCurrent(usable, o.now, o.renewal)) return; // prix toujours valable : rien à demander
       tasks.push({ row, i, party, prev: usable });
     });
   }
