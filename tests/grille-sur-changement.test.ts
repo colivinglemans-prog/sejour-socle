@@ -113,6 +113,12 @@ describe("buildPriceGrid({ previous, renewal })", () => {
     expect(second.grid.complete).toBe(true);
   });
 
+  it("date d'écriture dans le futur : tout est redemandé jusqu'à cette heure", async () => {
+    const full = await build(null, { now: T0 });
+    const next = await build(full.grid, { now: hours(1), renewal: { changedAt: hours(2).toISOString(), maxAgeHours: 30 } });
+    expect(next.calls).toHaveLength(6);
+  });
+
   it("date d'écriture illisible : prudence, tout est redemandé", async () => {
     const full = await build(null, { now: T0 });
     const next = await build(full.grid, { now: hours(1), renewal: { changedAt: "pas une date", maxAgeHours: 30 } });

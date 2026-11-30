@@ -182,6 +182,12 @@ export interface BuildPriceGridOptions {
    * (filet : une retouche faite à la main dans Beds24). Les cellules jamais demandées, « complet » ou
    * en échec sont redemandées comme sans cette option (une annulation doit rouvrir une ligne tout de
    * suite). Absent : renouvellement par âge continu, comme en v3.37.0.
+   *
+   * - `changedAt` se note **après** la confirmation de l'écriture Beds24 : un prix demandé pendant
+   *   l'écriture serait sinon horodaté après `changedAt` tout en étant l'ancien. Un `changedAt` dans
+   *   le futur fait tout redemander jusqu'à cette heure (prudent).
+   * - Côté job et lecture, `staleHours` doit dépasser `maxAgeHours` **et** 24 h plus le temps de
+   *   renouveler toute la grille : sinon la grille passe pour périmée et l'alerte part à tort.
    */
   renewal?: { changedAt: string | null; maxAgeHours: number };
 }
