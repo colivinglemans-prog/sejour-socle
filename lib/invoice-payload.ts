@@ -64,8 +64,8 @@ export const INVOICE_KIND_LABEL: Record<InvoiceKind, string> = {
 /** Traduction anglaise de `INVOICE_KIND_LABEL`, imprimée à côté du français. */
 export const INVOICE_KIND_LABEL_EN: Record<InvoiceKind, string> = {
   standard: "Invoice",
-  acompte: "Deposit invoice",
-  solde: "Balance invoice",
+  acompte: "Advance payment invoice",
+  solde: "Final invoice",
 };
 
 /**
@@ -78,10 +78,54 @@ export const INVOICE_KIND_LABEL_EN: Record<InvoiceKind, string> = {
  */
 export type InvoiceLanguage = "fr" | "fr-en";
 
-export const INVOICE_LANGUAGES: InvoiceLanguage[] = ["fr", "fr-en"];
+export const INVOICE_LANGUAGES: readonly InvoiceLanguage[] = ["fr", "fr-en"];
 
-/** Écritures de la France rencontrées dans le champ pays (saisie libre, Beds24, Stripe). */
-const FRANCE_SPELLINGS = new Set(["", "france", "fr", "fra", "republique francaise"]);
+/**
+ * Écritures de la France rencontrées dans le champ pays (saisie libre, Beds24, Stripe), sans
+ * accents, casse ni tirets. Les départements et régions d'outre-mer en font partie : un client
+ * de La Réunion reçoit une facture en français. Les collectivités d'outre-mer (Polynésie,
+ * Nouvelle-Calédonie…) aussi, par la même logique de langue.
+ */
+const FRANCE_SPELLINGS = new Set([
+  "",
+  "france",
+  "fr",
+  "fra",
+  "fx",
+  "republique francaise",
+  "french republic",
+  "france metropolitaine",
+  "metropolitan france",
+  // Départements et régions d'outre-mer.
+  "guadeloupe",
+  "gp",
+  "martinique",
+  "mq",
+  "guyane",
+  "guyane francaise",
+  "french guiana",
+  "gf",
+  "reunion",
+  "la reunion",
+  "re",
+  "mayotte",
+  "yt",
+  // Collectivités d'outre-mer.
+  "polynesie francaise",
+  "french polynesia",
+  "pf",
+  "nouvelle caledonie",
+  "new caledonia",
+  "nc",
+  "saint pierre et miquelon",
+  "pm",
+  "saint barthelemy",
+  "bl",
+  "saint martin",
+  "mf",
+  "wallis et futuna",
+  "wf",
+]);
 
 /**
  * Langue proposée à partir du pays du client : français pour la France (ou un pays non
@@ -91,7 +135,9 @@ const FRANCE_SPELLINGS = new Set(["", "france", "fr", "fra", "republique francai
 export function defaultInvoiceLanguage(country: string): InvoiceLanguage {
   const normalized = country
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[-'’]/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
   return FRANCE_SPELLINGS.has(normalized) ? "fr" : "fr-en";

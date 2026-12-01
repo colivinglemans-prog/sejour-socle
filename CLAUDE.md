@@ -196,6 +196,7 @@ deux validations.
 | — | Disponibilités — **libre juste avant / après** (`nearbyFreeRanges`, état `nearby` et prop `nearby` d'`EventBookingCTA`, libellés `nearby*`) | `le-douanier` | `v3.39.0` |
 | — | Disponibilités — libellé facultatif **`nearbyStay(nights, side)`** : le séjour pré-rempli de l'état `nearby` présenté comme un minimum | `le-douanier` | `v3.40.0` |
 | — | Prix — **grille renouvelée sur changement** (`buildPriceGrid({ previous, renewal: { changedAt, maxAgeHours } })`) : un site qui sait quand ses prix sont écrits ne redemande que les prix antérieurs à l'écriture (ou plus vieux que le filet) | `le-douanier` | `v3.41.0` |
+| — | Factures — **bilingues français / anglais** (`InvoicePayload.language`, `defaultInvoiceLanguage`, `InvoiceMentions.en` requis) : jamais d'anglais seul | `le-douanier`, `le-percepteur` | **`v4.0.0`** — `InvoiceMentions.en` requis casse le `tsc` de Barbusse |
 | — | Veille des dates d'événements (`lib/events-watch.ts`) | — | `v0.7.0` |
 
 Plan détaillé : `C:\Users\alexa\.claude\plans\cheerful-toasting-rivest.md`.
@@ -1710,6 +1711,52 @@ tout identifiant de plus de 10 / 7 caractères — chez Albiez comme chez Barbus
   `_T`, la boucle des copies de test reviendrait et le départage redeviendrait aveugle.
 - Correctif : aucune signature publique ne change. Les deux sites montent sans modification de code
   (ils n'écrivent aucun code `MSG_` en dur) ; leur `validateTemplates` couvre leurs identifiants.
+
+### v4.0.0 — Factures bilingues français / anglais (2026-12-01)
+
+Une fédération étrangère a demandé une facture en anglais pour un séjour de l'été 2026. Une facture
+s'imprime désormais en français seul (`"fr"`) ou en « français / English » (`"fr-en"`).
+
+- **Pas de `"en"` seul, par construction.** La loi n° 94-665 du 4 août 1994 (art. 2) impose le
+  français sur les factures et quittances, une traduction pouvant s'y ajouter ; l'administration
+  fiscale peut en outre exiger la traduction certifiée d'une facture en langue étrangère. Le français
+  vient toujours en premier et fait foi (avis du percepteur du 01/12/2026).
+- **`InvoicePayload.language`** (`InvoiceLanguage`, liste `INVOICE_LANGUAGES` en lecture seule).
+  Les constructeurs (`beds24ToPayload`, `beds24PaymentToPayload`, `paymentToPayload`) la déduisent
+  du pays ; `emptyPayload` donne `"fr"`. `validateInvoicePayload` retombe sur le pays quand elle est
+  absente ou inconnue (`"en"` compris) : un appelant antérieur au champ obtient le bilingue pour un
+  client étranger, jamais de l'anglais seul.
+- **`defaultInvoiceLanguage(country)`** : `"fr"` pour la France et un pays vide, sous toutes ses
+  écritures (nom, codes ISO, « French Republic », DROM et COM avec leurs codes), sans accents, casse
+  ni tirets ; `"fr-en"` ailleurs. Une **proposition** que l'écran corrige (Belgique francophone…).
+- **PDF** : chaque libellé en « français / English », titre anglais sur sa propre ligne en dessous
+  (« FACTURE D'ACOMPTE / ADVANCE PAYMENT INVOICE » en 20 pt débordait), colonne des libellés à 175 pt
+  au lieu de 110. Montants et dates gardent le format français. Traductions relues par le percepteur :
+  « Total excl. / incl. taxes » (l'écart HT/TTC est la taxe de séjour, pas de la TVA), « Advance
+  payment » et non « Deposit » (lu comme un dépôt de garantie remboursable), « collected on behalf
+  of the local authority ».
+- **`InvoiceMentions.en: { subject, vatNotice }` requis**, comme `vatNotice` : une facture bilingue
+  dont la mention de régime fiscal resterait en français seul serait une dégradation silencieuse, et
+  sa traduction se décide chez l'émetteur. Le pied de page n'est pas traduit (noms et coordonnées).
+- Restent en français seul, parce que ce sont des **données saisies** : `description`,
+  `touristTaxNote`, `comments`, `paidMethod`. Au site d'y écrire les deux langues s'il le veut.
+
+**Majeure** : `InvoiceMentions` est construit par le site (`lib/invoice-config.ts` de Barbusse), un
+champ requis casse donc son `tsc` (précédent inverse : v3.2.0, « optionnel, donc mineur »).
+`InvoicePayload.language`, lui, ne casse rien : les sites ne construisent leurs payloads que par les
+fonctions du socle.
+
+Montée de version :
+- **Barbusse** (`chef-de-stand`) : ajouter `mentions.en` à `INVOICE_TEMPLATE` (traduction de la
+  mention de TVA fournie par le percepteur, à garder alignée sur le français si le comptable change
+  d'article), et dans `InvoiceForm` un choix « Français » / « Français + anglais », re-proposé par
+  `defaultInvoiceLanguage` quand le pays change.
+- **Albiez** (`le-dahu`) : aucun écran de facture, aucun import de `invoice-*` — monte sans
+  modification. Le jour où la SCI facturera, sa mention de TVA (et sa traduction) est à fixer avec le
+  comptable : celle de Barbusse décrit une LMNP, pas une SCI à l'IS.
+
+Tests : `tests/invoice-language.test.ts` (langue par défaut par famille d'écritures, validation,
+texte imprimé dans les deux modes).
 
 ### v3.41.0 — Grille renouvelée sur changement (2026-11-30)
 

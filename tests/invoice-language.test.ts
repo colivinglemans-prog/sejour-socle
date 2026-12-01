@@ -102,6 +102,27 @@ describe("defaultInvoiceLanguage", () => {
     },
   );
 
+  it.each(["French Republic", "France métropolitaine", "FX"])(
+    "« %s » (autres écritures de la France) → français seul",
+    (country) => {
+      expect(defaultInvoiceLanguage(country)).toBe("fr");
+    },
+  );
+
+  it.each(["Guadeloupe", "MQ", "Guyane française", "La Réunion", "RE", "Mayotte"])(
+    "« %s » (département d'outre-mer) → français seul",
+    (country) => {
+      expect(defaultInvoiceLanguage(country)).toBe("fr");
+    },
+  );
+
+  it.each(["Polynésie française", "Nouvelle-Calédonie", "Saint-Pierre-et-Miquelon", "Saint-Barthélemy"])(
+    "« %s » (collectivité d'outre-mer, tirets et accents) → français seul",
+    (country) => {
+      expect(defaultInvoiceLanguage(country)).toBe("fr");
+    },
+  );
+
   it.each(["Russie", "Germany", "DE", "Belgique", "United Kingdom"])(
     "« %s » → bilingue",
     (country) => {
@@ -153,7 +174,7 @@ describe("rendu", () => {
     expect(text).toContain("FACTURE");
     expect(text).toContain("Total TTC");
     expect(text).toContain("2 adultes, 8 enfants");
-    expect(text).not.toMatch(/Invoice|INVOICE|Arrival|Total incl\. VAT|Holiday rental|Fictitious/);
+    expect(text).not.toMatch(/Invoice|INVOICE|Arrival|Total incl. taxes|Holiday rental|Fictitious/);
   });
 
   it("bilingue : le français d'abord, l'anglais à côté", async () => {
@@ -161,7 +182,7 @@ describe("rendu", () => {
     expect(text).toContain("FACTURE");
     expect(text).toContain("INVOICE");
     expect(text).toContain("Arrivée / Arrival");
-    expect(text).toContain("Total TTC / Total incl. VAT");
+    expect(text).toContain("Total TTC / Total incl. taxes");
     expect(text).toContain("Taxe de séjour / Tourist tax");
     expect(text).toContain("2 adultes, 8 enfants / 2 adults, 8 children");
     expect(text).toContain("Location saisonnière / Holiday rental");

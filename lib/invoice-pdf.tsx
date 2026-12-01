@@ -554,7 +554,7 @@ function InvoiceDocument({
               <Text style={styles.colDesc}>
                 {t(
                   "Taxe de séjour (collectée pour la collectivité)",
-                  "Tourist tax (collected for the local authority)",
+                  "Tourist tax (collected on behalf of the local authority)",
                 )}
               </Text>
               <Text style={styles.colQty}>1</Text>
@@ -584,7 +584,7 @@ function InvoiceDocument({
                       <Text style={styles.recapLabel}>
                         {t(
                           `Acompte${percentText} (cette facture)`,
-                          `Deposit${percentText} (this invoice)`,
+                          `Advance payment${percentText} (this invoice)`,
                         )}
                       </Text>
                       <Text>{formatEur(payload.amount)}</Text>
@@ -606,7 +606,7 @@ function InvoiceDocument({
                               ? ` du ${formatDateFr(payload.priorInvoiceDate)}`
                               : ""
                           }`,
-                          `Deposit invoice no. ${payload.priorInvoiceNumber}${
+                          `Advance payment invoice no. ${payload.priorInvoiceNumber}${
                             payload.priorInvoiceDate
                               ? ` of ${formatDateFr(payload.priorInvoiceDate)}`
                               : ""
@@ -628,7 +628,7 @@ function InvoiceDocument({
               </View>
             )}
             <View style={styles.totalsLine}>
-              <Text>{t("Total HT", "Total excl. VAT")}</Text>
+              <Text>{t("Total HT", "Total excl. taxes")}</Text>
               <Text>{formatEur(stayAmount)}</Text>
             </View>
             <View style={styles.totalsLine}>
@@ -642,7 +642,7 @@ function InvoiceDocument({
               </View>
             ) : null}
               <View style={styles.totalTtcLine}>
-                <Text>{t("Total TTC", "Total incl. VAT")}</Text>
+                <Text>{t("Total TTC", "Total incl. taxes")}</Text>
                 <Text>{formatEur(payload.amount)}</Text>
               </View>
             </View>
