@@ -59,6 +59,7 @@ const TEMPLATE: InvoiceTemplateConfig = {
     subject: "Location",
     vatNotice: "Mention de TVA fictive",
     footerPrefix: "",
+    en: { subject: "Rental", vatNotice: "Fictitious VAT notice" },
   },
 };
 

@@ -61,6 +61,42 @@ export const INVOICE_KIND_LABEL: Record<InvoiceKind, string> = {
   solde: "Facture de solde",
 };
 
+/** Traduction anglaise de `INVOICE_KIND_LABEL`, imprimée à côté du français. */
+export const INVOICE_KIND_LABEL_EN: Record<InvoiceKind, string> = {
+  standard: "Invoice",
+  acompte: "Deposit invoice",
+  solde: "Balance invoice",
+};
+
+/**
+ * Langue d'impression d'une facture.
+ *
+ * Il n'existe **pas** de facture en anglais seul : la loi du 4 août 1994 (dite Toubon) impose
+ * le français sur les factures et quittances, une traduction pouvant s'y ajouter. D'où
+ * `"fr-en"` — le français d'abord, l'anglais à côté de chaque libellé — plutôt qu'un `"en"`
+ * qui produirait une pièce irrégulière.
+ */
+export type InvoiceLanguage = "fr" | "fr-en";
+
+export const INVOICE_LANGUAGES: InvoiceLanguage[] = ["fr", "fr-en"];
+
+/** Écritures de la France rencontrées dans le champ pays (saisie libre, Beds24, Stripe). */
+const FRANCE_SPELLINGS = new Set(["", "france", "fr", "fra", "republique francaise"]);
+
+/**
+ * Langue proposée à partir du pays du client : français pour la France (ou un pays non
+ * renseigné), bilingue ailleurs. Ce n'est qu'une **proposition** : l'écran de saisie la montre
+ * et l'utilisateur la corrige — une entreprise belge francophone n'a que faire de l'anglais.
+ */
+export function defaultInvoiceLanguage(country: string): InvoiceLanguage {
+  const normalized = country
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .trim()
+    .toLowerCase();
+  return FRANCE_SPELLINGS.has(normalized) ? "fr" : "fr-en";
+}
+
 export interface InvoicePayload {
   // Client
   company: string;
@@ -71,6 +107,8 @@ export interface InvoicePayload {
   city: string;
   state: string;
   country: string;
+  /** Langue d'impression ; voir `InvoiceLanguage`. */
+  language: InvoiceLanguage;
   email: string;
   phone: string;
 
@@ -289,6 +327,7 @@ export function beds24ToPayload(booking: Beds24Booking): InvoicePayload {
     city: booking.city ?? "",
     state: booking.state ?? "",
     country: booking.country ?? "France",
+    language: defaultInvoiceLanguage(booking.country ?? "France"),
     email: booking.email ?? "",
     phone: booking.mobile ?? booking.phone ?? "",
 
@@ -342,6 +381,7 @@ export function beds24PaymentToPayload(
     city: base.city || payment.city || "",
     state: base.state || payment.state || "",
     country: base.country || payment.country || "France",
+    language: defaultInvoiceLanguage(base.country || payment.country || "France"),
     email: base.email || payment.customerEmail || "",
     phone: base.phone || payment.phone || "",
     // Montant effectivement réglé
@@ -380,6 +420,7 @@ export function paymentToPayload(p: InvoicePaymentDetail): InvoicePayload {
     city: p.city ?? "",
     state: p.state ?? "",
     country: p.country ?? "France",
+    language: defaultInvoiceLanguage(p.country ?? "France"),
     email: p.customerEmail ?? "",
     phone: p.phone ?? "",
 
@@ -416,6 +457,7 @@ export function emptyPayload(): InvoicePayload {
     city: "",
     state: "",
     country: "France",
+    language: "fr",
     email: "",
     phone: "",
     arrival: today,
@@ -499,6 +541,11 @@ export function validateInvoicePayload(
     city: str("city"),
     state: str("state"),
     country: str("country") || "France",
+    // Absente ou inconnue : déduite du pays. Un appelant antérieur à ce champ obtient donc
+    // le bilingue pour un client étranger — c'est le comportement voulu, pas un oubli.
+    language: INVOICE_LANGUAGES.includes(r.language as InvoiceLanguage)
+      ? (r.language as InvoiceLanguage)
+      : defaultInvoiceLanguage(str("country")),
     email: str("email"),
     phone: str("phone"),
     arrival: date("arrival", true),

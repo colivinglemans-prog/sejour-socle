@@ -8,7 +8,7 @@
  * |---|---|---|
  * | `InvoiceIssuerConfig` | raison sociale, adresse, contact, coordonnées bancaires | variables `INVOICE_*` |
  * | `InvoiceBranding` | nom affiché, accroche, couleur d'accent, logo | code de l'application |
- * | `InvoiceMentions` | objet, mention de TVA, pied de page | code de l'application |
+ * | `InvoiceMentions` | objet, mention de TVA, pied de page, leur traduction anglaise | code de l'application |
  *
  * L'émetteur vit dans l'environnement parce qu'un IBAN n'a rien à faire dans un dépôt git —
  * celui de Coliving Barbusse est public. Le branding et les mentions vivent dans le code
@@ -79,6 +79,18 @@ export interface InvoiceMentions {
   vatNotice: string;
   /** Ce qui précède la raison sociale dans le pied de page. Chaîne vide pour l'omettre. */
   footerPrefix: string;
+  /**
+   * Traduction anglaise imprimée **sous** le français sur une facture `"fr-en"`.
+   *
+   * Requise, comme `vatNotice` : une facture bilingue dont la mention de régime fiscal
+   * resterait en français seul serait une dégradation silencieuse, et la traduction d'une
+   * mention fiscale se décide chez l'émetteur, pas ici. Le pied de page n'est pas traduit :
+   * il ne porte que des noms propres et des coordonnées.
+   */
+  en: {
+    subject: string;
+    vatNotice: string;
+  };
 }
 
 export interface InvoiceTemplateConfig {
