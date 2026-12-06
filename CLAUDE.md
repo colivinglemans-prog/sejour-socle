@@ -197,6 +197,7 @@ deux validations.
 | — | Disponibilités — libellé facultatif **`nearbyStay(nights, side)`** : le séjour pré-rempli de l'état `nearby` présenté comme un minimum | `le-douanier` | `v3.40.0` |
 | — | Prix — **grille renouvelée sur changement** (`buildPriceGrid({ previous, renewal: { changedAt, maxAgeHours } })`) : un site qui sait quand ses prix sont écrits ne redemande que les prix antérieurs à l'écriture (ou plus vieux que le filet) | `le-douanier` | `v3.41.0` |
 | — | Factures — **bilingues français / anglais** (`InvoicePayload.language`, `defaultInvoiceLanguage`, `InvoiceMentions.en` requis) : jamais d'anglais seul | `le-douanier`, `le-percepteur` | **`v4.0.0`** — `InvoiceMentions.en` requis casse le `tsc` de Barbusse |
+| — | Blog — **contrôle des liens internes des articles** (`testing/blog-links` : `auditBlogLinks`, `formatBlogLinkIssues`) : lien mort, mauvaise langue, archive, page interdite, et au moins un lien par article vers une page qui vend | `le-douanier`, `poisson-babel` | `v4.1.0` |
 | — | Veille des dates d'événements (`lib/events-watch.ts`) | — | `v0.7.0` |
 
 Plan détaillé : `C:\Users\alexa\.claude\plans\cheerful-toasting-rivest.md`.
@@ -1188,6 +1189,7 @@ valeurs de son propre code, et `tests/deploy/deploy.test.ts` qui appelle `define
 
 | Chemin | Contenu |
 |---|---|
+| `testing/blog-links.ts` | `auditBlogLinks` : lit `lib/blog/content/{locale}/*.tsx`, contrôle chaque `href="/…"` littéral (préfixe de langue du fichier, slug publié, archive, page et ancre connues, page interdite) et exige **au moins un lien par article vers une page qui vend**. Le site fournit ses chemins, ses ancres et ses pages qui vendent ; rien n'y connaît les saisons ni les pages d'un site. Lecture du disque seulement. (v4.1.0) |
 | `testing/deploy/` | Moteur sans vitest (`run`, `http` avec garde `allowedHosts`, `html`, `sitemap`, `normalize`, `report`, `beds24-monitor`) et contrôles `checks/{calendar,booking,indexing,llms,security,heartbeat}`, niveaux `vital` (horaire) / `full` (quotidien et post-déploiement). Résultats : compteurs et phrases fixes, **jamais un corps de réponse** — les logs Actions d'un dépôt public sont publics. `vitest-suite` est le seul point d'entrée vitest. |
 | `config/deploy-site.ts`, `config/policies.ts` | `DeploySite` (tout ce qui est propre à un site est facultatif ⇒ `skip`, jamais un vert), `CancellationPolicy`, `PaymentPolicy`. Formes seules. |
 | `lib/alert-state.ts` | `nextAlertState` : open / persist / escalate / recover, pur. `alertInputs` (dans `run`) reporte les échecs qu'un passage n'a pas re-contrôlés : sans lui, un `vital` horaire « rétablirait » un échec `full` chaque heure. |
@@ -1711,6 +1713,23 @@ tout identifiant de plus de 10 / 7 caractères — chez Albiez comme chez Barbus
   `_T`, la boucle des copies de test reviendrait et le départage redeviendrait aveugle.
 - Correctif : aucune signature publique ne change. Les deux sites montent sans modification de code
   (ils n'écrivent aucun code `MSG_` en dur) ; leur `validateTemplates` couvre leurs identifiants.
+
+### v4.1.0 — Contrôle des liens internes des articles (2026-12-06)
+
+Les articles des deux sites renvoyaient beaucoup vers d'autres articles et presque jamais vers la
+page qui réserve (Albiez : un seul lien vers l'accueil sur 38 articles ; Barbusse : aucun). Rien ne
+vérifiait non plus ces liens écrits en dur dans cinq langues.
+
+- **`testing/blog-links`** : `auditBlogLinks(options)` rend la liste des écarts (`wrong-locale`,
+  `unknown-article`, `archived-article`, `unknown-page`, `unknown-anchor`, `forbidden`,
+  `no-selling-link`), vide quand tout va bien ; `formatBlogLinkIssues` en fait le message d'échec
+  d'un test ; `extractInternalHrefs` est exposée pour les cas particuliers.
+- Le site fournit `pages`, `anchors`, `sellingPages`, `forbidden`, `archivedSlugs`,
+  `sellingExempt` : le socle ne connaît ni `/ski` ni `/seminaires`.
+- Seuls les `href="/…"` et `href={"/…"}` littéraux sont lus : les liens partenaires
+  (`PROPERTY.links`) et les liens externes ne sont pas concernés.
+- Ajout pur : aucune signature existante ne change. Un site qui ne branche pas le contrôle monte
+  sans rien modifier.
 
 ### v4.0.0 — Factures bilingues français / anglais (2026-12-01)
 
