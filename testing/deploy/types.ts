@@ -95,6 +95,11 @@ export interface CheckContext {
   isProduction: boolean;
   http: HttpClient;
   secrets: CheckSecrets;
+  /**
+   * Environnement du déploiement testé (`Production`, `Preview`…), si le lanceur le fournit
+   * (`DEPLOY_ENVIRONMENT`, v4.2.0). Absent = inconnu : rien n'est sauté.
+   */
+  environment?: string;
   /** Horloge injectée : jamais `new Date()` dans un contrôle. */
   now: Date;
   /**
@@ -115,5 +120,10 @@ export interface Check {
   severity: CheckSeverity;
   /** Contrôle réservé à l'URL de production canonique. */
   productionOnly?: boolean;
+  /**
+   * Le contrôle interroge Beds24 lui-même (v4.2.0). Sauté quand `ctx.environment` est fourni et
+   * n'est pas la production : deux post-déploiements en parallèle épuisaient le quota de 5 min.
+   */
+  usesBeds24?: boolean;
   run(ctx: CheckContext): Promise<CheckOutcome>;
 }

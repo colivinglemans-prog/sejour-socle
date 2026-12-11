@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { calendarChecks, calendarWindows, parisToday } from "../../testing/deploy/checks/calendar";
+import { isFailing } from "../../testing/deploy/run";
 import type { Check } from "../../testing/deploy/types";
 import {
   beds24ApiHandler,
@@ -212,6 +213,73 @@ describe("calendar.matchesBeds24", () => {
       fakeContext(fakeSite(), http, { secrets: { beds24MonitorToken: REFRESH } }),
     );
     expect(outcome.status).toBe("error");
+    expect(outcome.detail).toContain("HTTP 401");
+  });
+
+  const inventoryReplies = (statuses: number[], world: World = {}) => {
+    const inner = beds24ApiHandler(world);
+    let n = 0;
+    return (url: URL, options: Parameters<typeof inner>[1]) => {
+      if (url.pathname.includes("/inventory/")) {
+        const status = statuses[Math.min(n++, statuses.length - 1)];
+        if (status !== 200) return { status };
+      }
+      return inner(url, options);
+    };
+  };
+
+  it("lecture de l'inventaire refusée : le détail porte le statut HTTP", async () => {
+    const http = fakeHttp(SITE_URL, siteHandler((f, t) => siteBody(f, t)));
+    const api = fakeHttp("https://api.beds24.com", inventoryReplies([503]));
+    const outcome = await check("calendar.matchesBeds24", calendarChecks({ beds24Api: api })).run(
+      fakeContext(fakeSite(), http, { secrets: { beds24MonitorToken: REFRESH } }),
+    );
+    expect(outcome.status).toBe("error");
+    expect(outcome.detail).toContain("Lecture de l'inventaire Beds24 impossible");
+    expect(outcome.detail).toContain("HTTP 503");
+  });
+
+  it("une exception réseau est nommée, sans message", async () => {
+    const http = fakeHttp(SITE_URL, siteHandler((f, t) => siteBody(f, t)));
+    const api = fakeHttp("https://api.beds24.com", (url, o) => {
+      if (url.pathname.includes("/inventory/")) throw new TypeError("secret-dans-le-message");
+      return beds24ApiHandler()(url, o);
+    });
+    const outcome = await check("calendar.matchesBeds24", calendarChecks({ beds24Api: api })).run(
+      fakeContext(fakeSite(), http, { secrets: { beds24MonitorToken: REFRESH } }),
+    );
+    expect(outcome.status).toBe("error");
+    expect(outcome.detail).toContain("TypeError");
+    expect(JSON.stringify(outcome)).not.toContain("secret-dans-le-message");
+  });
+
+  it("un 429 est rejoué une fois après une attente, puis passe", async () => {
+    const http = fakeHttp(SITE_URL, siteHandler((f, t) => siteBody(f, t)));
+    // Les deux appels du premier lot de la première fenêtre (disponibilités + calendrier) : 429.
+    const api = fakeHttp("https://api.beds24.com", inventoryReplies([429, 429, 200]));
+    const ctx = fakeContext(fakeSite(), http, { secrets: { beds24MonitorToken: REFRESH } });
+    const outcome = await check("calendar.matchesBeds24", calendarChecks({ beds24Api: api })).run(ctx);
+    expect(outcome.status).toBe("pass");
+    expect(ctx.slept).toContain(20_000);
+  });
+
+  it("un 429 persistant est un avertissement, jamais une erreur ni un KO", async () => {
+    const http = fakeHttp(SITE_URL, siteHandler((f, t) => siteBody(f, t)));
+    const api = fakeHttp("https://api.beds24.com", inventoryReplies([429]));
+    const ctx = fakeContext(fakeSite(), http, { secrets: { beds24MonitorToken: REFRESH } });
+    const outcome = await check("calendar.matchesBeds24", calendarChecks({ beds24Api: api })).run(ctx);
+    expect(outcome.status).toBe("warn");
+    expect(outcome.detail).toContain("429");
+    expect(isFailing({ status: outcome.status, severity: "blocking" })).toBe(false);
+  });
+
+  it("un 429 sur l'échange du jeton est aussi un avertissement", async () => {
+    const http = fakeHttp(SITE_URL, siteHandler((f, t) => siteBody(f, t)));
+    const api = fakeHttp("https://api.beds24.com", () => ({ status: 429 }));
+    const outcome = await check("calendar.matchesBeds24", calendarChecks({ beds24Api: api })).run(
+      fakeContext(fakeSite(), http, { secrets: { beds24MonitorToken: REFRESH } }),
+    );
+    expect(outcome.status).toBe("warn");
   });
 });
 

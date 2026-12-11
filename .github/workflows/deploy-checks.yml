@@ -47,6 +47,10 @@ on:
         description: "Âge maximal du dernier run vert avant alerte « la surveillance a sauté » (0 = pas de contrôle)"
         type: number
         default: 0
+      environment:
+        description: "Environnement du déploiement (`deployment_status.environment` : Production, Preview…). Hors production, les contrôles qui interrogent Beds24 sont sautés (v4.2.0). Vide = comportement d'avant"
+        type: string
+        default: ""
       node_version:
         type: string
         default: "24"
@@ -97,15 +101,34 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       # L'état d'alerte précédent vit dans le corps de l'issue ouverte, entre deux marqueurs.
+      # Sans issue ouverte (v4.2.0), il vit dans le cache d'Actions : le **premier** échec d'un
+      # contrôle (`confirmAfter: 2`) n'ouvre pas d'issue, et sans cette mémoire le deuxième échec
+      # serait vu comme un premier — l'alerte ne partirait jamais.
+      - name: Mémoire des alertes (cache)
+        if: inputs.alert
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/deploy-state
+          key: deploy-state-restore-only
+          restore-keys: deploy-state-
+
       - name: État d'alerte précédent
         if: inputs.alert
         env:
           GH_TOKEN: ${{ github.token }}
+          STATE_DIR: ${{ runner.temp }}/deploy-state
         run: |
           body=$(gh issue list --repo "$GITHUB_REPOSITORY" --label surveillance-ko --state open \
                    --limit 1 --json body --jq '.[0].body // ""')
           state=$(printf '%s' "$body" | sed -n 's/.*<!-- alert-state:\([A-Za-z0-9+/=]*\) -->.*/\1/p' | head -n1)
-          if [ -n "$state" ]; then printf '%s' "$state" | base64 -d > "$RUNNER_TEMP/alert-prev.json"; fi
+          if [ -n "$state" ]; then
+            printf '%s' "$state" | base64 -d > "$RUNNER_TEMP/alert-prev.json"
+          elif [ -f "$STATE_DIR/alert-state.json" ]; then
+            # Aucune issue ouverte : on ne reprend que les attentes de confirmation, jamais un état
+            # « ouvert » (une issue fermée à la main ne doit pas être rouverte par la mémoire).
+            jq '{open: false, since: null, updatedAt: (.updatedAt // ""), failing: {}, pending: (.pending // {})}' \
+              "$STATE_DIR/alert-state.json" > "$RUNNER_TEMP/alert-prev.json" || rm -f "$RUNNER_TEMP/alert-prev.json"
+          fi
 
       - name: Contrôles
         id: run
@@ -113,6 +136,9 @@ jobs:
         env:
           DEPLOY_BASE_URL: ${{ inputs.base_url }}
           DEPLOY_LEVEL: ${{ inputs.level }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          # Règle des deux relevés : opt-in ici, car ce workflow sait mémoriser l'attente (cache).
+          DEPLOY_CONFIRM_AFTER: "2"
           DEPLOY_REPORT: ${{ runner.temp }}/deploy-report.json
           DEPLOY_ALERT_PREV: ${{ inputs.alert && format('{0}/alert-prev.json', runner.temp) || '' }}
           BEDS24_MONITOR_TOKEN: ${{ secrets.BEDS24_MONITOR_TOKEN }}
@@ -143,6 +169,13 @@ jobs:
       issues: write
       actions: read
     steps:
+      - name: Mémoire des alertes (cache)
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/deploy-state
+          key: deploy-state-restore-only
+          restore-keys: deploy-state-
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
@@ -157,6 +190,7 @@ jobs:
           LEVEL: ${{ inputs.level }}
           MAX_GREEN_AGE_HOURS: ${{ inputs.max_green_age_hours }}
           CHECKS_RESULT: ${{ needs.checks.result }}
+          STATE_DIR: ${{ runner.temp }}/deploy-state
         with:
           script: |
             const fs = require("fs");
@@ -164,6 +198,35 @@ jobs:
             const site = process.env.SITE_NAME;
             let report = null;
             try { report = JSON.parse(fs.readFileSync("report/deploy-report.json", "utf8")); } catch {}
+
+            // Règle des alertes de l'hôte : une alerte n'est envoyée qu'à la **deuxième** occurrence
+            // de suite, jamais répétée tant que l'état dure, et le retour à la normale est signalé
+            // une fois (priorité 1). Un seul message par run : le premier posé l'emporte.
+            let pushed = false;
+            const push = (priority, title, body) => {
+              if (pushed) return;
+              pushed = true;
+              core.setOutput("ntfy_priority", priority);
+              core.setOutput("ntfy_title", title);
+              core.setOutput("ntfy_body", body);
+            };
+            const dir = process.env.STATE_DIR;
+            fs.mkdirSync(dir, { recursive: true });
+            let meta = {};
+            try { meta = JSON.parse(fs.readFileSync(`${dir}/meta.json`, "utf8")); } catch {}
+            // `kind` : "outage" (contrôles non exécutés), "stale" (aucun run vert récent).
+            const track = (kind, active) => {
+              const m = meta[kind] || { n: 0, notified: false };
+              if (active) {
+                m.n += 1;
+                const first = m.n >= 2 && !m.notified;
+                if (first) m.notified = true;
+                meta[kind] = m;
+                return first ? "open" : "none";
+              }
+              delete meta[kind];
+              return m.notified ? "recover" : "none";
+            };
 
             // Préversion (v3.31.0) : passage manuel avec `base_url` hors du domaine de production.
             // Ni issue publique, ni priorité 5, ni état d'alerte touché : le détail part en
@@ -174,23 +237,24 @@ jobs:
               if (ids.length) {
                 const failing = (report.results || []).filter((r) => ids.includes(r.id));
                 const detail = failing.map((r) => `• ${r.title}${r.detail ? ` — ${r.detail}` : ""}`).join("\n");
-                core.setOutput("ntfy_priority", "2");
-                core.setOutput("ntfy_title", `[Préversion] ${site} : ${ids.length} contrôle(s) KO`);
-                core.setOutput("ntfy_body", `${detail}\n${runUrl}`);
+                push("2", `[Préversion] ${site} : ${ids.length} contrôle(s) KO`, `${detail}\n${runUrl}`);
               }
               return;
             }
 
+            try {
             // Pas de rapport du tout : le job de contrôles a planté avant la fin (dépendances,
             // runner). C'est une panne de la surveillance, signalée comme telle — jamais un vert.
             if (!report || !report.alert) {
-              if (process.env.CHECKS_RESULT !== "success") {
-                core.setOutput("ntfy_priority", "4");
-                core.setOutput("ntfy_title", `[Surveillance] ${site} : contrôles non exécutés`);
-                core.setOutput("ntfy_body", `Le job de contrôles a échoué sans rapport.\n${runUrl}`);
+              const outage = track("outage", process.env.CHECKS_RESULT !== "success");
+              if (outage === "open") {
+                push("4", `[Surveillance] ${site} : contrôles non exécutés`, `Le job de contrôles a échoué sans rapport, deux fois de suite.\n${runUrl}`);
+              } else if (outage === "recover") {
+                push("1", `[Surveillance] ${site} : contrôles de nouveau exécutés`, runUrl);
               }
               return;
             }
+            const outageBack = track("outage", false);
 
             const { action, state, failingIds } = report.alert;
             const marker = `<!-- alert-state:${Buffer.from(JSON.stringify(state)).toString("base64")} -->`;
@@ -217,15 +281,11 @@ jobs:
                 labels: ["surveillance-ko"],
                 body: publicBody(failingIds),
               });
-              core.setOutput("ntfy_priority", "5");
-              core.setOutput("ntfy_title", `[Surveillance] ${site} : ${failingIds.length} contrôle(s) KO`);
-              core.setOutput("ntfy_body", `${detail}\n${runUrl}`);
+              push("5", `[Surveillance] ${site} : ${failingIds.length} contrôle(s) KO`, `${detail}\n${runUrl}`);
             } else if (action === "escalate" && issue) {
               await github.rest.issues.update({ ...context.repo, issue_number: issue.number, body: publicBody(failingIds) });
               await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: `Nouveaux contrôles en échec. ${runUrl}` });
-              core.setOutput("ntfy_priority", "5");
-              core.setOutput("ntfy_title", `[Surveillance] ${site} : aggravation (${failingIds.length} KO)`);
-              core.setOutput("ntfy_body", `${detail}\n${runUrl}`);
+              push("5", `[Surveillance] ${site} : aggravation (${failingIds.length} KO)`, `${detail}\n${runUrl}`);
             } else if (action === "persist" && issue) {
               await github.rest.issues.update({ ...context.repo, issue_number: issue.number, body: publicBody(failingIds) });
               await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: `Toujours en échec. ${runUrl}` });
@@ -233,9 +293,7 @@ jobs:
               await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: `Rétabli. ${runUrl}` });
               await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: "closed" });
               // Priorité 1 : un rétablissement s'affiche sans son ni vibration (v3.21.0).
-              core.setOutput("ntfy_priority", "1");
-              core.setOutput("ntfy_title", `[Surveillance] ${site} : rétabli`);
-              core.setOutput("ntfy_body", runUrl);
+              push("1", `[Surveillance] ${site} : rétabli`, runUrl);
             }
 
             // « La surveillance a sauté » : dernier run vert du workflow appelant trop ancien.
@@ -249,13 +307,34 @@ jobs:
                 });
                 const last = data.workflow_runs[0];
                 const ageH = last ? (Date.now() - new Date(last.updated_at).getTime()) / 3.6e6 : Infinity;
-                if (ageH > maxAge && action === "none") {
-                  core.setOutput("ntfy_priority", "4");
-                  core.setOutput("ntfy_title", `[Surveillance] ${site} : aucun run vert depuis plus de ${maxAge} h`);
-                  core.setOutput("ntfy_body", runUrl);
+                if (action === "none") {
+                  const stale = track("stale", ageH > maxAge);
+                  if (stale === "open") {
+                    push("4", `[Surveillance] ${site} : aucun run vert depuis plus de ${maxAge} h`, runUrl);
+                  } else if (stale === "recover") {
+                    push("1", `[Surveillance] ${site} : de nouveau un run vert`, runUrl);
+                  }
                 }
               }
             }
+
+            // Contrôles de nouveau exécutés après une panne de la surveillance (une seule fois).
+            if (outageBack === "recover") {
+              push("1", `[Surveillance] ${site} : contrôles de nouveau exécutés`, runUrl);
+            }
+            } finally {
+              // Mémoire d'un run à l'autre (cache) : attentes de confirmation et compteurs.
+              fs.writeFileSync(`${dir}/meta.json`, JSON.stringify(meta));
+              if (report && report.alert) fs.writeFileSync(`${dir}/alert-state.json`, JSON.stringify(report.alert.state));
+            }
+
+      # Clé unique par run : un cache est immuable, la restauration prend le plus récent du préfixe.
+      - name: Mémoire des alertes (enregistrement)
+        if: always()
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/deploy-state
+          key: deploy-state-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.level }}-${{ inputs.run_label }}
 
       - name: Notification ntfy
         if: steps.decide.outputs.ntfy_title != ''

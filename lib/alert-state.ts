@@ -23,7 +23,11 @@ export type AlertAction = "none" | "open" | "persist" | "escalate" | "recover";
 
 export interface AlertInput {
   id: string;
-  /** `pass`, `fail`, `warn`, `skip`, `error` — seuls `fail` et `error` peuvent être KO. */
+  /**
+   * `pass`, `fail`, `warn`, `skip`, `error` — seuls `fail` et `error` peuvent être KO.
+   * `unchecked` (v4.2.0) : l'identifiant n'a pas été contrôlé à ce passage ; son éventuelle
+   * attente de confirmation (`pending`) est conservée telle quelle, ni avancée ni effacée.
+   */
   status: string;
   /** Seule la sévérité `blocking` ouvre une alerte. */
   severity: string;
@@ -75,11 +79,16 @@ export function nextAlertState(
     }
   }
 
+  const prevPending = prev?.pending ?? {};
   const wasOpen = prev?.open === true;
   const before = wasOpen ? prev.failing : {};
-  const prevPending = prev?.pending ?? {};
   const failing: Record<string, number> = {};
   const pending: Record<string, number> = {};
+  // Un identifiant non contrôlé à ce passage garde son attente : un passage `vital` ne doit pas
+  // faire oublier qu'un contrôle `full` a échoué une première fois.
+  for (const r of results) {
+    if (r.status === "unchecked" && !(r.id in seen) && r.id in prevPending) pending[r.id] = prevPending[r.id];
+  }
   for (const [id, gravity] of Object.entries(seen)) {
     const streak = id in before ? confirmAfter : (prevPending[id] ?? 0) + 1;
     if (streak >= confirmAfter) failing[id] = gravity;

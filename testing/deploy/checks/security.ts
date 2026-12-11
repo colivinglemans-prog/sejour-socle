@@ -272,6 +272,40 @@ export function pathVariants(path: string): string[] {
   return [...new Set(variants)].filter((v) => v !== path);
 }
 
+/**
+ * Variantes **encodées** d'un chemin protégé (v4.2.0).
+ *
+ * Constaté en production le 2026-12-11 sur les deux sites : `/dashboard%2Fstatistiques`,
+ * `/dashboard%5Cstatistiques`, `/%64ashboard/statistiques` et leur `.rsc` servaient la page du
+ * dashboard **sans cookie** — le matcher et le proxy comparaient le chemin brut, Next le décodait
+ * ensuite. Contrairement aux variantes de `pathVariants`, celles-ci partent **telles quelles** :
+ * l'analyseur d'URL de `fetch` ne décode jamais un `%XX` à l'intérieur d'un segment.
+ *
+ * Pour un chemin d'un seul segment, les variantes à séparateur encodé portent sur la barre finale.
+ */
+export function encodedVariants(path: string): string[] {
+  const q = path.indexOf("?");
+  const pathname = q === -1 ? path : path.slice(0, q);
+  const search = q === -1 ? "" : path.slice(q);
+  const segs = pathname.split("/").filter(Boolean);
+  if (segs.length === 0) return [];
+  const [first, ...others] = segs;
+  const rest = others.join("/");
+  const join = (sep: string) => (rest ? `/${first}${sep}${rest}` : `/${first}${sep}`);
+  const hex = first.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
+  const variants = [
+    join("%2F"),
+    join("%2f"),
+    join("%5C"),
+    `/%${hex}${first.slice(1)}${rest ? `/${rest}` : ""}`,
+    `${join("%2F")}.rsc`,
+    join("%252F"),
+    join("%2F%2E%2F"),
+    `/${first}/surveillance%2F%2E%2E%2F${rest}`,
+  ].map((v) => `${v}${search}`);
+  return [...new Set(variants)].filter((v) => v !== path);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Les contrôles
 // ---------------------------------------------------------------------------------------------
@@ -472,6 +506,43 @@ export function securityChecks(): Check[] {
           status: dataServed === 0 ? "pass" : "fail",
           metrics: { variants: variants.length, responses200: served200, dataServed, ...failing },
           detail: dataServed === 0 ? undefined : "Un chemin détourné sert des données JSON sans session",
+        };
+      },
+    },
+    {
+      id: "security.encodedPaths",
+      title: "Les chemins encodés vers une porte protégée ne servent rien sans session",
+      level: "full",
+      severity: "blocking",
+      async run(ctx): Promise<CheckOutcome> {
+        // Toutes les portes GET fermées à l'anonyme, pages comprises : la fuite du 2026-12-11
+        // servait une **page** (HTML), que `pathTricks` ne regarde pas.
+        const doors = ctx.site.security.doors
+          .map((d, i) => ({ d, i }))
+          .filter(({ d }) => (d.method ?? "GET") === "GET" && !d.anonymous.some((s) => s >= 200 && s < 300));
+        if (doors.length === 0) return { status: "skip", detail: "Aucune porte protégée en GET déclarée" };
+        let variants = 0;
+        let served = 0;
+        const failing: Metrics = {};
+        await runPool(doors, 2, async ({ d, i }) => {
+          for (const [j, v] of encodedVariants(d.path).entries()) {
+            variants++;
+            const res = await ctx.http.get(v, { redirect: "manual" });
+            // Un 2xx est un échec, quel que soit le corps : une page servie l'est déjà trop.
+            // 3xx (normalisation, connexion), 400, 401, 403, 404 : refus.
+            if (res.status >= 200 && res.status < 300) {
+              served++;
+              failing[`door${i}v${j}`] = res.status;
+            }
+          }
+        });
+        return {
+          status: served === 0 ? "pass" : "fail",
+          metrics: { doors: doors.length, variants, served2xx: served, ...failing },
+          detail:
+            served === 0
+              ? undefined
+              : "Un chemin encodé vers une porte protégée répond 2xx sans session (doorNvM = porte N, variante M d'encodedVariants)",
         };
       },
     },

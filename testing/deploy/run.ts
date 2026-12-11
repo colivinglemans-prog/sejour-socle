@@ -26,6 +26,8 @@ export interface RunOptions {
   now?: Date;
   sleep?: (ms: number) => Promise<void>;
   fetchImpl?: typeof fetch;
+  /** Environnement du déploiement (`Production`, `Preview`…) : voir `CheckContext.environment`. */
+  environment?: string;
   /** Restreint les contrôles par identifiant (préfixe accepté : `calendar.`). */
   only?: string[];
   /** Contrôles lancés en même temps (2 par défaut : chaque contrôle parallélise déjà ses requêtes). */
@@ -89,6 +91,7 @@ export async function runChecks(site: DeploySite, options: RunOptions): Promise<
     isProduction: isProductionTarget(baseUrl, site.canonicalUrl),
     http,
     secrets: options.secrets ?? {},
+    environment: options.environment,
     now: options.now ?? new Date(),
     fetchImpl: options.fetchImpl,
     sleep: options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
@@ -112,6 +115,14 @@ async function runOne(check: Check, ctx: CheckContext): Promise<CheckResult> {
   const started = Date.now();
   if (check.productionOnly && !ctx.isProduction) {
     return { ...base, status: "skip", detail: "Contrôle réservé à l'URL de production", durationMs: 0 };
+  }
+  if (check.usesBeds24 && ctx.environment !== undefined && ctx.environment.toLowerCase() !== "production") {
+    return {
+      ...base,
+      status: "skip",
+      detail: "Contrôle Beds24 sauté hors production (quota de l'API partagé).",
+      durationMs: 0,
+    };
   }
   try {
     const outcome = await check.run(ctx);
@@ -138,14 +149,20 @@ async function runOne(check: Check, ctx: CheckContext): Promise<CheckResult> {
  * contrôle à nouveau.
  */
 export function alertInputs(
-  prev: { failing?: Record<string, number> } | null | undefined,
+  prev: { failing?: Record<string, number>; pending?: Record<string, number> } | null | undefined,
   results: readonly Pick<CheckResult, "id" | "status" | "severity">[],
-): { id: string; status: CheckResult["status"]; severity: CheckResult["severity"]; gravity?: number }[] {
+): { id: string; status: CheckResult["status"] | "unchecked"; severity: CheckResult["severity"]; gravity?: number }[] {
   const seen = new Set(results.map((r) => r.id));
   const carried = Object.entries(prev?.failing ?? {})
     .filter(([id]) => !seen.has(id))
     .map(([id, gravity]) => ({ id, status: "fail" as const, severity: "blocking" as const, gravity }));
-  return [...results.map((r) => ({ id: r.id, status: r.status, severity: r.severity })), ...carried];
+  // Avec `confirmAfter`, une attente de confirmation (`pending`) d'un contrôle non relancé est
+  // conservée de la même façon (statut `unchecked`), faute de quoi un contrôle `full` quotidien
+  // entrecoupé de passages `vital` n'atteindrait jamais sa deuxième confirmation.
+  const waiting = Object.keys(prev?.pending ?? {})
+    .filter((id) => !seen.has(id) && !(id in (prev?.failing ?? {})))
+    .map((id) => ({ id, status: "unchecked" as const, severity: "blocking" as const }));
+  return [...results.map((r) => ({ id: r.id, status: r.status, severity: r.severity })), ...carried, ...waiting];
 }
 
 /** KO = un contrôle bloquant en `fail` ou en `error`. */

@@ -21,6 +21,7 @@ import {
   BEDS24_API_ORIGIN,
   exchangeMonitorToken,
   fetchBeds24Availability,
+  Beds24MonitorError,
   type Beds24Window,
 } from "../beds24-monitor";
 import { createHttpClient, runPool, withRetry } from "../http";
@@ -36,6 +37,8 @@ const MONTHS = 12;
 const RECHECK_AFTER_MS = 65_000;
 /** Le premier appel après expiration rend l'ancienne valeur et déclenche la revalidation. */
 const RECHECK_SETTLE_MS = 5_000;
+/** Attente avant l'unique rejeu d'un appel Beds24 refusé en 429 (quota de 5 min). */
+const RATE_LIMIT_RETRY_MS = 20_000;
 
 // ─── Dates ──────────────────────────────────────────────────────────────────
 
@@ -295,6 +298,44 @@ function compareWindow(site: SiteWindow, beds: Beds24Window): WindowGap {
   return { gapDays: gaps.size, minStayGap, siteUnreadable: false };
 }
 
+function isRateLimited(err: unknown): boolean {
+  return err instanceof Beds24MonitorError && err.status === 429;
+}
+
+/**
+ * La cause d'un échec Beds24, sans rien d'une réponse : le statut HTTP des `Beds24MonitorError`
+ * (message fixe), sinon le **nom** de l'erreur (réseau, délai, hôte refusé).
+ */
+function beds24Cause(err: unknown): string {
+  if (err instanceof Beds24MonitorError) {
+    return err.status !== undefined ? `HTTP ${err.status}` : err.message.replace(/\.$/, "");
+  }
+  return err instanceof Error && err.name ? err.name : "exception";
+}
+
+/**
+ * Un 429 n'est pas une panne : c'est le quota de 5 min de Beds24, souvent épuisé par un autre
+ * run. Le contrôle devient un avertissement (jamais d'alerte à lui seul) ; toute autre erreur
+ * reste `error`, mais avec sa cause.
+ */
+function beds24Failure(what: string, err: unknown): CheckOutcome {
+  if (isRateLimited(err)) {
+    return { status: "warn", detail: `${what} : quota Beds24 atteint (HTTP 429), comparaison non faite.` };
+  }
+  return { status: "error", detail: `${what} (${beds24Cause(err)}).` };
+}
+
+/** Rejoue **une fois** après une courte attente si Beds24 répond 429. */
+async function retryOnRateLimit<T>(ctx: CheckContext, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isRateLimited(err)) throw err;
+    await ctx.sleep(RATE_LIMIT_RETRY_MS);
+    return fn();
+  }
+}
+
 async function matchesBeds24(ctx: CheckContext, deps: CalendarCheckDeps): Promise<CheckOutcome> {
   const refreshToken = ctx.secrets.beds24MonitorToken;
   if (!refreshToken) {
@@ -305,9 +346,9 @@ async function matchesBeds24(ctx: CheckContext, deps: CalendarCheckDeps): Promis
 
   let accessToken: string;
   try {
-    accessToken = await exchangeMonitorToken(refreshToken, api);
-  } catch {
-    return { status: "error", detail: "Échange du jeton de supervision Beds24 impossible." };
+    accessToken = await retryOnRateLimit(ctx, () => exchangeMonitorToken(refreshToken, api));
+  } catch (err) {
+    return beds24Failure("Échange du jeton de supervision Beds24 impossible", err);
   }
 
   const compare = (sites: readonly SiteWindow[]) =>
@@ -318,9 +359,9 @@ async function matchesBeds24(ctx: CheckContext, deps: CalendarCheckDeps): Promis
   const firstSites = await loadSiteCalendar(ctx);
   let gaps: WindowGap[];
   try {
-    gaps = await compare(firstSites);
-  } catch {
-    return { status: "error", detail: "Lecture de l'inventaire Beds24 impossible." };
+    gaps = await retryOnRateLimit(ctx, () => compare(firstSites));
+  } catch (err) {
+    return beds24Failure("Lecture de l'inventaire Beds24 impossible", err);
   }
 
   const hasGap = (g: WindowGap) => g.gapDays > 0 || g.minStayGap || g.siteUnreadable;
@@ -349,9 +390,9 @@ async function matchesBeds24(ctx: CheckContext, deps: CalendarCheckDeps): Promis
   let second: ReturnType<typeof sum>;
   try {
     const fresh = await runPool(toRecheck, 3, (w) => fetchSiteWindow(ctx, w));
-    second = sum(await compare(fresh));
-  } catch {
-    return { status: "error", detail: "Relecture du calendrier ou de Beds24 impossible." };
+    second = sum(await retryOnRateLimit(ctx, () => compare(fresh)));
+  } catch (err) {
+    return beds24Failure("Relecture du calendrier ou de Beds24 impossible", err);
   }
 
   const persists = second.gapDays > 0 || second.minStayGapWindows > 0 || second.unreadableWindows > 0;
@@ -428,6 +469,7 @@ export function calendarChecks(deps: CalendarCheckDeps = {}): Check[] {
       title: "Le calendrier public concorde avec Beds24",
       level: "vital",
       severity: "blocking",
+      usesBeds24: true,
       run: (ctx) => matchesBeds24(ctx, deps),
     },
     {

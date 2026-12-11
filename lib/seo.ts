@@ -109,6 +109,11 @@ export function createSeo({ siteUrl, siteName }: SeoSite) {
     imageUrl: string;
     /** Date de publication, `YYYY-MM-DD`. */
     date: string;
+    /**
+     * Date de dernière modification, `YYYY-MM-DD` (facultative). Sans elle, `dateModified` reprend
+     * la date de publication, comme avant.
+     */
+    updated?: string;
   }): Record<string, unknown> {
     return {
       "@context": "https://schema.org",
@@ -117,7 +122,7 @@ export function createSeo({ siteUrl, siteName }: SeoSite) {
       description: params.description,
       image: params.imageUrl,
       datePublished: params.date,
-      dateModified: params.date,
+      dateModified: params.updated || params.date,
       inLanguage: params.locale,
       mainEntityOfPage: `${siteUrl}${params.pathFor(params.locale)}`,
       author: { "@type": "Organization", name: siteName, url: siteUrl },

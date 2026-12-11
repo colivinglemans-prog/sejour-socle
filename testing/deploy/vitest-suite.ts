@@ -15,6 +15,13 @@
  *   de Vite, le définit lui-même à `"/"` ;
  * - `DEPLOY_LEVEL` — `vital` ou `full` (défaut `full`) ;
  * - `DEPLOY_ONLY` — identifiants ou préfixes séparés par des virgules ;
+ * - `DEPLOY_CONFIRM_AFTER` (v4.2.0) — passages KO de suite avant d'alerter (défaut 1 ; le workflow
+ *   pose 2) ;
+ * - `DEPLOY_ENVIRONMENT` (v4.2.0) — environnement du déploiement testé (`Production`, `Preview`…,
+ *   le `deployment_status.environment` de GitHub). Fourni et différent de `production`
+ *   (insensible à la casse) : les contrôles qui interrogent Beds24 sont sautés, pour qu'un
+ *   post-déploiement de préversion ne consomme pas le quota de 5 min de la production. Absent :
+ *   comportement d'avant ;
  * - `BEDS24_MONITOR_TOKEN`, `DEPLOY_VIEWER_PASSWORD`, `VERCEL_AUTOMATION_BYPASS_SECRET` — secrets ;
  * - `DEPLOY_REPORT` — chemin d'un rapport JSON (résultats seulement, aucun corps de réponse) ;
  * - `DEPLOY_ALERT_PREV` — chemin de l'état d'alerte précédent (JSON) : s'il est fourni, la
@@ -35,6 +42,20 @@ import { alertInputs, isFailing, isProductionTarget, runChecks, selectChecks } f
 import type { CheckLevel, CheckResult } from "./types";
 
 const SUITE_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * Passages KO de suite avant d'alerter (règle de l'hôte : 2). **Opt-in** : lu dans
+ * `DEPLOY_CONFIRM_AFTER`, que `deploy-checks.yml` (v4.2.0) pose à `"2"` en même temps qu'il
+ * conserve l'attente de confirmation d'un run à l'autre. Absente, non entière ou < 1 : 1, le
+ * comportement de v4.1.0 — un workflow plus ancien, dont l'état ne vit que dans l'issue ouverte,
+ * n'attendrait jamais une confirmation qu'il ne sait pas mémoriser.
+ */
+export function confirmAfterFromEnv(raw: string | undefined = process.env.DEPLOY_CONFIRM_AFTER): number {
+  const v = raw?.trim();
+  if (!v || !/^\d+$/.test(v)) return 1;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 1 ? n : 1;
+}
 
 function env(name: string): string | undefined {
   const v = process.env[name];
@@ -77,6 +98,7 @@ export function defineDeploySuite(site: DeploySite): void {
         viewerPassword: env("DEPLOY_VIEWER_PASSWORD"),
         vercelBypass: env("VERCEL_AUTOMATION_BYPASS_SECRET"),
       },
+      environment: env("DEPLOY_ENVIRONMENT"),
     });
   }, SUITE_TIMEOUT_MS);
 
@@ -128,7 +150,9 @@ export function defineDeploySuite(site: DeploySite): void {
           prev = null;
         }
       }
-      report.alert = nextAlertState(prev, alertInputs(prev, all), new Date());
+      report.alert = nextAlertState(prev, alertInputs(prev, all), new Date(), {
+        confirmAfter: confirmAfterFromEnv(),
+      });
     }
     writeFileSync(reportPath, JSON.stringify(report, null, 2));
   }, SUITE_TIMEOUT_MS);

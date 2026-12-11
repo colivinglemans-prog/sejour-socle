@@ -7,7 +7,14 @@
  */
 import { describe, expect, it } from "vitest";
 import type { DeploySite } from "../../config/deploy-site";
-import { countForeignEmails, FORGED_TOKEN, keyPagesFor, pathVariants, securityChecks } from "../../testing/deploy/checks/security";
+import {
+  countForeignEmails,
+  encodedVariants,
+  FORGED_TOKEN,
+  keyPagesFor,
+  pathVariants,
+  securityChecks,
+} from "../../testing/deploy/checks/security";
 import { formatReport } from "../../testing/deploy/report";
 import type {
   CheckContext,
@@ -232,6 +239,49 @@ describe("security — défauts", () => {
     const r = await run("security.pathTricks", ctxWith([trick, healthy]));
     expect(r.status).toBe("fail");
     expect(pathVariants("/api/dashboard/stats?x=1")).toContain("/api/dashboard/stats/?x=1");
+  });
+
+  it("les variantes encodées partent telles quelles et couvrent %2F, %2f, %5C, lettre encodée, .rsc, double encodage, %2E", () => {
+    expect(encodedVariants("/dashboard/statistiques")).toEqual([
+      "/dashboard%2Fstatistiques",
+      "/dashboard%2fstatistiques",
+      "/dashboard%5Cstatistiques",
+      "/%64ashboard/statistiques",
+      "/dashboard%2Fstatistiques.rsc",
+      "/dashboard%252Fstatistiques",
+      "/dashboard%2F%2E%2Fstatistiques",
+      "/dashboard/surveillance%2F%2E%2E%2Fstatistiques",
+    ]);
+    expect(encodedVariants("/api/dashboard/stats?x=1")).toContain("/api%2Fdashboard/stats?x=1");
+    expect(encodedVariants("/api/dashboard/stats")).toContain("/%61pi/dashboard/stats");
+    expect(encodedVariants("/dashboard")).toContain("/dashboard%2F");
+    expect(encodedVariants("/")).toEqual([]);
+    // `fetch` ne les réécrit pas : c'est ce qui les rend utiles.
+    for (const v of encodedVariants("/dashboard/statistiques")) {
+      expect(new URL(v, BASE).pathname).toBe(v);
+    }
+  });
+
+  it("une page servie par un chemin encodé échoue, même en HTML, sans rien imprimer de la page", async () => {
+    const encoded: Handler = (path) =>
+      pathOf(path) === "/%64ashboard" || pathOf(path) === "/dashboard%2F"
+        ? { status: 200, body: `<html>${FAUX_PIN}</html>` }
+        : undefined;
+    const r = await run("security.encodedPaths", ctxWith([encoded, healthy]));
+    expect(r.status).toBe("fail");
+    expect(r.level).toBe("full");
+    expect(r.severity).toBe("blocking");
+    expect(r.metrics).toMatchObject({ doors: 3, served2xx: 2 });
+    expect(JSON.stringify(r)).not.toContain(FAUX_PIN);
+    expect(JSON.stringify(r)).not.toContain("%64");
+  });
+
+  it("une API servie par un chemin encodé échoue ; 400, 401 et redirections passent", async () => {
+    const api: Handler = (path) =>
+      pathOf(path) === "/api%2Fdashboard/stats" ? { status: 200, body: { revenuTotal: 1 } } : undefined;
+    expect((await run("security.encodedPaths", ctxWith([api, healthy]))).status).toBe("fail");
+    const refuses: Handler = (path) => (path.includes("%") ? { status: 400, body: { error: "BadRequest" } } : undefined);
+    expect((await run("security.encodedPaths", ctxWith([refuses, healthy]))).status).toBe("pass");
   });
 
   it("l'API de disponibilité qui renvoie un prix ou une erreur échoue", async () => {

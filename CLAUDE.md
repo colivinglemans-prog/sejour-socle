@@ -1192,7 +1192,8 @@ valeurs de son propre code, et `tests/deploy/deploy.test.ts` qui appelle `define
 | `testing/blog-links.ts` | `auditBlogLinks` : lit `lib/blog/content/{locale}/*.tsx`, contrôle chaque `href="/…"` littéral (préfixe de langue du fichier, slug publié, archive, page et ancre connues, page interdite) et exige **au moins un lien par article vers une page qui vend**. Le site fournit ses chemins, ses ancres et ses pages qui vendent ; rien n'y connaît les saisons ni les pages d'un site. Lecture du disque seulement. (v4.1.0) |
 | `testing/deploy/` | Moteur sans vitest (`run`, `http` avec garde `allowedHosts`, `html`, `sitemap`, `normalize`, `report`, `beds24-monitor`) et contrôles `checks/{calendar,booking,indexing,llms,security,heartbeat}`, niveaux `vital` (horaire) / `full` (quotidien et post-déploiement). Résultats : compteurs et phrases fixes, **jamais un corps de réponse** — les logs Actions d'un dépôt public sont publics. `vitest-suite` est le seul point d'entrée vitest. |
 | `config/deploy-site.ts`, `config/policies.ts` | `DeploySite` (tout ce qui est propre à un site est facultatif ⇒ `skip`, jamais un vert), `CancellationPolicy`, `PaymentPolicy`. Formes seules. |
-| `lib/alert-state.ts` | `nextAlertState` : open / persist / escalate / recover, pur. `alertInputs` (dans `run`) reporte les échecs qu'un passage n'a pas re-contrôlés : sans lui, un `vital` horaire « rétablirait » un échec `full` chaque heure. |
+| `lib/alert-state.ts` | `nextAlertState` : open / persist / escalate / recover, pur. `alertInputs` (dans `run`) reporte les échecs qu'un passage n'a pas re-contrôlés : sans lui, un `vital` horaire « rétablirait » un échec `full` chaque heure. Depuis v4.2.0, il reporte aussi les attentes (`pending`) au statut `unchecked`. |
+| `lib/alert-memory.ts` | v4.2.0 — `createAlertMemory(store, { prefix })` : `nextAlertState` sur un magasin injecté, `report` (règle des deux relevés), `confirmedIds`, `firstTime`, `withPassLock`. Échec ouvert si le magasin est illisible. |
 | `lib/heartbeat.ts` | `recordHeartbeat`, `overdueCrons`, `overdueWithGrace` (v3.38.0 : délai de grâce au démarrage, clé `watched-since` sans expiration — le magasin passé ne doit pas expirer ses écritures), `heartbeatResponse` — un **nombre** de tâches en retard, jamais un nom (« la synchro de la serrure est en retard » renseignerait un cambrioleur). Magasin injecté. |
 | `.github/workflows/deploy-checks.yml` | `workflow_call`, appelé **par SHA**, secrets un par un, `npm ci` sans secret, issue publique `surveillance-ko` sans détail, ntfy sur changement d'état, alerte si aucun run vert depuis N heures. |
 
@@ -1713,6 +1714,79 @@ tout identifiant de plus de 10 / 7 caractères — chez Albiez comme chez Barbus
   `_T`, la boucle des copies de test reviendrait et le départage redeviendrait aveugle.
 - Correctif : aucune signature publique ne change. Les deux sites montent sans modification de code
   (ils n'écrivent aucun code `MSG_` en dur) ; leur `validateTemplates` couvre leurs identifiants.
+
+### v4.2.0 — Chemins encodés du proxy, alertes confirmées de la surveillance (2026-12-11)
+
+#### Proxy : les chemins encodés ne contournent plus le dashboard (cerbere)
+
+Constaté en production sur les deux sites par des GET anonymes : `/dashboard%2Fstatistiques`,
+`/dashboard%5Cstatistiques`, `/%64ashboard/statistiques` et `/dashboard%2Fstatistiques.rsc`
+répondaient **200 avec la page du dashboard, sans cookie** (`X-Matched-Path:
+/dashboard/statistiques`). Deux causes cumulées : le `matcher` de Next se compare au chemin
+**brut** (le proxy ne tournait même pas), et `couvre()` comparait lui aussi le brut.
+
+- **`classifyPath(raw, protectedPaths, publicPaths)`** (`lib/proxy.ts`, pure, edge) : la décision
+  raisonne sur toutes les lectures plausibles du chemin — chaque niveau de décodage (4 au plus),
+  `\` lu `/`, `.`/`..` résolus **et** non résolus, suffixes de transport de Next (`.rsc`,
+  `.prefetch.rsc`, `.segments/…`, `_next/data/…json`) retirés ou non, casse ignorée. Une seule
+  lecture en zone protégée suffit.
+- **Échec fermé, en 400** (JSON pour `/api/…`, texte sinon) : encodage illisible (`invalid`,
+  partout), ou chemin protégé fabriqué (`ambiguous`) — caractère qu'aucun client n'encode
+  (lettre, chiffre, `-._~`, `/`, `\`, `%`), `\` littéral, segment `.`/`..`, `//`. Pas de
+  redirection vers la connexion : le `?retour=` ramènerait au chemin refusé. L'admin connecté est
+  refusé aussi. Un espace ou un accent encodé reste un chemin protégé ordinaire.
+- `allowedPaths`, `publicPaths` et `?retour=` utilisent le chemin canonique (décodé, transport
+  retiré) : le viewer garde `/dashboard/calendrier.rsc`.
+- **Les sites doivent élargir leur matcher**, sinon le proxy ne voit pas ces chemins. Trois motifs
+  à recopier littéralement (vérifiés avec le compilateur de matcher de Next 16.4.5) :
+  `"/((?!_next/static/).*[%\\\\].*)"`, `"/((?:.*/)?\\.\\.?(?:/.*)?)"`, `"/((?:.*/)?/.*)"`. Aucun chemin ordinaire
+  du site n'y entre ; seuls les slugs accentués encodés font tourner le proxy, qui les laisse passer.
+  Les chunks `/_next/static/` sont exclus (noms `%5Blocale%5D` possibles).
+- Une page publique **mal encodée** (`/fr/%E9t%E9`, latin-1) reçoit désormais 400 du proxy.
+- Contrôle post-déploiement **`security.encodedPaths`** (`full`, bloquant) : huit variantes
+  encodées (`encodedVariants`) de chaque porte GET fermée à l'anonyme, pages comprises ; tout 2xx
+  échoue. `security.pathTricks` ne regardait que le JSON d'une API.
+- Tests : `tests/proxy-paths.test.ts`, `tests/testing-deploy/security.test.ts`.
+
+#### Surveillance : règle des deux relevés, quota Beds24, mémoire d'alertes (tonton-tuyau)
+
+- **`defineDeploySuite`** appelle `nextAlertState` avec `confirmAfter: confirmAfterFromEnv()`,
+  lu dans la variable **`DEPLOY_CONFIRM_AFTER`** — **opt-in**, défaut **1** (comportement v4.1.0),
+  entier ≥ 1 sinon repli sur 1. `deploy-checks.yml` la pose à `"2"` : un contrôle bloquant doit
+  alors échouer **deux passages de suite** avant l'issue `surveillance-ko` et ntfy. Un site qui
+  monte le paquet v4.2.0 mais garde un workflow épinglé plus ancien (état seulement dans l'issue
+  ouverte) reste donc alerté dès le premier échec, au lieu de ne plus l'être jamais. `alertInputs` reporte désormais aussi les attentes (`pending`) d'un contrôle non relancé,
+  au statut **`unchecked`** (`lib/alert-state.ts`), que `nextAlertState` conserve sans l'avancer
+  ni l'effacer : un `full` quotidien entrecoupé de `vital` horaires atteint sa confirmation. La
+  limite notée en v3.21.0 (`alertInputs` ne reprenait que `failing`) est levée.
+- **`deploy-checks.yml`** : l'état d'alerte survit d'un run à l'autre **sans issue ouverte**, dans
+  le cache d'Actions (`actions/cache` restore/save, clé unique par run, restauration du plus
+  récent du préfixe `deploy-state-`). Sans issue, seules les attentes sont reprises, jamais un
+  état « ouvert ». Les alertes du workflow lui-même (contrôles non exécutés, aucun run vert
+  récent) suivent la même règle : deuxième occurrence, jamais répétée, rétablissement en
+  priorité 1 ; un seul message ntfy par run.
+- **Montée de version** : le paquet `v4.2.0` et le SHA du workflow `v4.2.0` restent à monter
+  ensemble pour obtenir la règle des deux relevés, mais ne sont plus **dangereux** séparément : le
+  paquet seul retombe sur `confirmAfter: 1`.
+- **Entrée `environment`** du workflow → `DEPLOY_ENVIRONMENT` → `RunOptions.environment` →
+  `CheckContext.environment`. Fournie et différente de `production` (casse ignorée), les
+  contrôles marqués `Check.usesBeds24` (aujourd'hui `calendar.matchesBeds24`) sont sautés : une
+  préversion ne consomme plus le quota de 5 min de la production. Vide : comportement d'avant.
+  À brancher sur `github.event.deployment_status.environment` (ou `deployment.environment`).
+- **`calendar.matchesBeds24`** : un 429 Beds24 est rejoué **une fois** après 20 s ; s'il persiste,
+  le contrôle passe en `warn` (jamais d'alerte à lui seul). Les autres échecs restent `error`,
+  avec leur cause (`HTTP <statut>` ou nom de l'erreur, jamais un corps de réponse).
+- **`lib/alert-memory.ts`** (nouveau) : `createAlertMemory(store, { prefix })` branche
+  `nextAlertState` sur un magasin injecté (`AlertMemoryStore` : `get`, `setEx`, `setIfAbsent`,
+  `del`) → `transition`, `report` (alerte au 2e passage, rétablissement en priorité 1, état remis
+  si l'envoi échoue), `confirmedIds`, `firstTime` (anti-doublon `SET NX EX`), `withPassLock`
+  (verrou de passage, libéré seulement s'il est encore le nôtre). Magasin illisible : échec ouvert
+  (`confirmAfter: 1`, `firstTime` vrai, `fn` sans verrou). Porté du `lib/alert-memory.ts` de
+  Barbusse, sans Redis ni préfixe de site.
+- **`createSeo().articleJsonLd`** : `updated?` (`YYYY-MM-DD`) alimente `dateModified` ; absent,
+  la date de publication comme avant.
+- Tests : `tests/alert-memory.test.ts`, `tests/seo-article.test.ts`,
+  `tests/testing-deploy/{alert-confirm,environment,calendar}.test.ts`.
 
 ### v4.1.0 — Contrôle des liens internes des articles (2026-12-06)
 
