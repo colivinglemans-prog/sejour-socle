@@ -93,6 +93,33 @@ describe("loadFiscalYearConfig", () => {
     expect(c.annee).toBe(2024);
     expect(c.biens).toEqual([]);
   });
+
+  it("la variable FISCAL_ANNEE_<année> passe avant le fichier", () => {
+    const env = {
+      FISCAL_ANNEE_2026: JSON.stringify({
+        biens: [{ id: "depuis-env", nom: "Bien env", source: "manuel", caHT: 1, classeMeubleTourisme: false, amortissementAnnuel: 0, chargesDeductibles: {} }],
+      }),
+    };
+    const c = loadFiscalYearConfig(2026, { dir, env });
+    expect(c.biens.map((b) => b.id)).toEqual(["depuis-env"]);
+    expect(c.constantes.tauxPrelevementsSociaux).toBe(0.172);
+  });
+
+  it("une variable vide retombe sur le fichier", () => {
+    const c = loadFiscalYearConfig(2026, { dir, env: { FISCAL_ANNEE_2026: "  " } });
+    expect(c.biens[0].id).toBe("bien-test");
+  });
+
+  it("une variable seule suffit, sans fichier", () => {
+    const c = loadFiscalYearConfig(2031, { dir, env: { FISCAL_ANNEE_2031: "{\"biens\":[]}" } });
+    expect(c.annee).toBe(2031);
+  });
+
+  it("un JSON illisible lève sans recopier son contenu", () => {
+    expect(() => loadFiscalYearConfig(2026, { dir, env: { FISCAL_ANNEE_2026: "{intérêts: 4321" } })).toThrow(
+      /^Configuration fiscale 2026 illisible \(JSON invalide\)\.$/,
+    );
+  });
 });
 
 describe("loadFiscalConfig — foyer", () => {

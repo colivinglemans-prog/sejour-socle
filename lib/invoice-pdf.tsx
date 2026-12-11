@@ -33,7 +33,12 @@ import {
   INVOICE_KIND_LABEL,
   INVOICE_KIND_LABEL_EN,
 } from "./invoice-payload";
-import type { InvoiceIssuerConfig, InvoiceTemplateConfig } from "./invoice-config";
+import {
+  issuerFooterName,
+  professionalTermsText,
+  type InvoiceIssuerConfig,
+  type InvoiceTemplateConfig,
+} from "./invoice-config";
 import { PREVIEW_NUMBER } from "./invoice-number";
 
 function formatDateFr(iso: string): string {
@@ -366,6 +371,8 @@ function InvoiceDocument({
   const { branding, mentions } = template;
   const language = payload.language;
   const bilingual = language === "fr-en";
+  // Client professionnel : pénalités, indemnité de 40 €, escompte (L.441-9 C. com.).
+  const proTerms = professionalTermsText(mentions, payload.company ?? "", bilingual);
   const t = labeler(language);
   const styles: InvoiceStyles = buildStyles(branding.accentColor, LABEL_WIDTH[language]);
   const logo = branding.logo;
@@ -428,6 +435,9 @@ function InvoiceDocument({
         <View style={styles.headerRow}>
           <View style={styles.issuer}>
             <Text style={styles.issuerName}>{issuer.legalName}</Text>
+            {mentions.legalIdentity ? (
+              <Text style={styles.issuerLine}>{mentions.legalIdentity}</Text>
+            ) : null}
             <Text style={styles.issuerLine}>{issuer.addressLine1}</Text>
             <Text style={styles.issuerLine}>{issuer.addressLine2}</Text>
             <Text style={styles.issuerLine}>Email : {issuer.email}</Text>
@@ -652,6 +662,8 @@ function InvoiceDocument({
           <Text style={styles.vatNotice}>
             {bilingual ? `${mentions.vatNotice}\n${mentions.en.vatNotice}` : mentions.vatNotice}
           </Text>
+          {/* Client professionnel : pénalités, indemnité de 40 €, escompte (L.441-9). */}
+          {proTerms ? <Text style={styles.vatNotice}>{proTerms}</Text> : null}
         </View>
 
         {payload.paid ? (
@@ -725,7 +737,7 @@ function InvoiceDocument({
 
         <Text style={styles.footer} fixed>
           {mentions.footerPrefix ? `${mentions.footerPrefix} — ` : ""}
-          {issuer.legalName} — {issuer.addressLine2}
+          {issuerFooterName(issuer.legalName, mentions)} — {issuer.addressLine2}
           {issuer.website ? ` — ${issuer.website}` : ""} — {issuer.email}
         </Text>
       </Page>

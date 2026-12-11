@@ -198,6 +198,7 @@ deux validations.
 | — | Prix — **grille renouvelée sur changement** (`buildPriceGrid({ previous, renewal: { changedAt, maxAgeHours } })`) : un site qui sait quand ses prix sont écrits ne redemande que les prix antérieurs à l'écriture (ou plus vieux que le filet) | `le-douanier` | `v3.41.0` |
 | — | Factures — **bilingues français / anglais** (`InvoicePayload.language`, `defaultInvoiceLanguage`, `InvoiceMentions.en` requis) : jamais d'anglais seul | `le-douanier`, `le-percepteur` | **`v4.0.0`** — `InvoiceMentions.en` requis casse le `tsc` de Barbusse |
 | — | Blog — **contrôle des liens internes des articles** (`testing/blog-links` : `auditBlogLinks`, `formatBlogLinkIssues`) : lien mort, mauvaise langue, archive, page interdite, et au moins un lien par article vers une page qui vend | `le-douanier`, `poisson-babel` | `v4.1.0` |
+| — | Taxe de séjour — **assiette hors taxe** (la ligne de taxe que Beds24 met dans `price` est retirée) ; fiscal — **`FISCAL_ANNEE_<année>`** avant le fichier ; factures — **`legalIdentity`** (EI, SIREN) et **`professionalTerms`** (client pro) | `le-douanier`, `le-percepteur` | `v4.3.0` |
 | — | Veille des dates d'événements (`lib/events-watch.ts`) | — | `v0.7.0` |
 
 Plan détaillé : `C:\Users\alexa\.claude\plans\cheerful-toasting-rivest.md`.
@@ -1714,6 +1715,29 @@ tout identifiant de plus de 10 / 7 caractères — chez Albiez comme chez Barbus
   `_T`, la boucle des copies de test reviendrait et le départage redeviendrait aveugle.
 - Correctif : aucune signature publique ne change. Les deux sites montent sans modification de code
   (ils n'écrivent aucun code `MSG_` en dur) ; leur `validateTemplates` couvre leurs identifiants.
+
+### v4.3.0 — Assiette de la taxe de séjour, fiscal hors dépôt, mentions légales des factures (2026-12-11)
+
+Suite de l'audit Barbusse du 09/12/2026 (relu par Fable). Aucune signature publique ne casse :
+les deux sites montent sans modification de code.
+
+- **Taxe de séjour** (`computeTaxeSejour`) : l'assiette au réel est le prix **hors taxes**
+  (art. L.2333-30 du CGCT). Beds24 met la taxe dans `price` dès qu'une ligne de facture la porte
+  (« City tax » de Booking.com, ligne du direct) : `priceHT` = `price` − `touristTaxFromInvoiceItems`
+  (même définition `isTouristTaxLine` que partout). Avant, la taxe se calculait en partie sur
+  elle-même, et le « prix HT » copié dans l'extranet de la collectivité la contenait. Le ménage et
+  le linge restent dans l'assiette : leur place n'est pas tranchée (question posée à Le Mans
+  Métropole). Un prix par nuit illisible (dates NaN) vaut 0 au lieu de NaN.
+- **Fiscal** (`loadFiscalYearConfig`) : la variable **`FISCAL_ANNEE_<année>`** (le JSON du fichier,
+  tel quel) passe **avant** `<dir>/<année>.json` — même cascade que l'archive des réservations :
+  ces montants (emprunt, amortissements, taxe foncière) n'ont rien à faire dans un dépôt public.
+  Un JSON illisible lève, sans recopier son contenu. `fiscalYearEnvName(year)` donne le nom.
+- **Factures** (`InvoiceMentions`, facultatifs) : `legalIdentity` (« Entrepreneur individuel (EI) —
+  SIREN … », art. 242 nonies A ann. II CGI et R.526-27 C. com.), imprimé sous la raison sociale et
+  dans le pied de page ; `professionalTerms` `{ fr, en }` (pénalités de retard, indemnité de 40 €,
+  escompte : L.441-9, L.441-10, D.441-5 C. com.), imprimé sous la mention de TVA quand
+  `payload.company` est renseigné. **Chaque site doit les poser** : facultatifs seulement pour ne
+  pas casser.
 
 ### v4.2.0 — Chemins encodés du proxy, alertes confirmées de la surveillance (2026-12-11)
 

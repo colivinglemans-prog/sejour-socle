@@ -322,15 +322,26 @@ export function computeTaxeSejour(
   const children = Math.max(0, booking.numChild ?? 0);
   const welcomedCount = Math.max(1, adults + children);
   const nights = nightsBetween(booking.arrival, booking.departure);
-  const priceHT = Math.max(0, booking.price ?? 0);
-  const pricePerNightHT = Math.round((priceHT / nights) * 100) / 100;
+  // L'assiette est le prix de l'hébergement **hors taxes** (art. L.2333-30 du CGCT). Beds24 met
+  // la taxe de séjour dans `price` dès qu'une ligne de facture la porte (« City tax » de
+  // Booking.com, ligne du direct) : on la retire, sinon la taxe se calcule en partie sur
+  // elle-même (audit du 09/12/2026). Même définition de la ligne que partout ailleurs :
+  // `isTouristTaxLine`. Le ménage et le linge restent dans `price` : leur place dans
+  // l'assiette n'est pas tranchée (question posée à la collectivité).
+  const priceHT = Math.max(
+    0,
+    Math.round(((booking.price ?? 0) - touristTaxFromInvoiceItems(booking.invoiceItems)) * 100) / 100,
+  );
+  // `nightsBetween` ramène déjà un séjour de 0 nuit à 1 ; seules des dates illisibles (NaN)
+  // arrivent ici sans nuit valide : prix par nuit et taxe à 0 plutôt qu'un NaN.
+  const pricePerNightHT = nights > 0 ? Math.round((priceHT / nights) * 100) / 100 : 0;
 
   const base = (pricePerNightHT * tauxPourcent) / welcomedCount;
   const capped = Math.min(base, plafondParPersonneNuit);
   const taxPerPersonPerNight = capped * (1 + tauxDepartemental);
   // Les mineurs sont exonérés de plein droit (art. L.2333-31 du CGCT) : seuls les adultes
   // entrent dans le produit.
-  const taxTotal = taxPerPersonPerNight * adults * nights;
+  const taxTotal = nights > 0 ? taxPerPersonPerNight * adults * nights : 0;
 
   const channel = normalizeChannel(booking.referer, booking.channel);
   const { quarter, month } = quarterKey(booking.departure);

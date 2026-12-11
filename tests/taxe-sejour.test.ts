@@ -169,6 +169,44 @@ describe("computeTaxeSejour — assiette et barème", () => {
     expect(l.nights).toBe(4);
   });
 
+  it("l'assiette retire la ligne de taxe que Beds24 a mise dans price (City tax de Booking.com)", () => {
+    // Forme réelle d'un séjour Booking.com de 2 nuits (montants arrondis, aucun voyageur) :
+    // price = hébergement + ménage + linge + City tax.
+    const l = computeTaxeSejour(
+      beds24Booking({
+        arrival: "2026-12-07",
+        departure: "2026-12-09",
+        price: 1527.66,
+        numAdult: 12,
+        invoiceItems: [
+          { type: "charge", description: "Cleaning fee", amount: 280, qty: 1, lineTotal: 280 },
+          { type: "charge", description: "Bed linens fee", amount: 165, qty: 1, lineTotal: 165 },
+          { type: "charge", description: "Hébergement", amount: 1056.25, qty: 1, lineTotal: 1056.25 },
+          { type: "charge", description: "City tax", amount: 26.41, qty: 1, lineTotal: 26.41 },
+        ],
+      }),
+      BAREME,
+    );
+    expect(l.priceHT).toBe(1501.25);
+    expect(l.pricePerNightHT).toBe(750.63);
+  });
+
+  it("sans ligne de taxe, l'assiette reste price (Airbnb ne transmet pas la taxe)", () => {
+    const l = computeTaxeSejour(
+      beds24Booking({ price: 1000, numAdult: 4, invoiceItems: [{ type: "charge", description: "Hébergement", amount: 1000 }] }),
+      BAREME,
+    );
+    expect(l.priceHT).toBe(1000);
+  });
+
+  it("un encaissement libellé « Taxe de séjour » n'est pas retiré de l'assiette", () => {
+    const l = computeTaxeSejour(
+      beds24Booking({ price: 1000, numAdult: 4, invoiceItems: [{ type: "payment", description: "Taxe de séjour", amount: -27.5 }] }),
+      BAREME,
+    );
+    expect(l.priceHT).toBe(1000);
+  });
+
   it("un prix négatif est ramené à 0, des occupants négatifs aussi", () => {
     const l = computeTaxeSejour(
       beds24Booking({ price: -50, numAdult: -2, numChild: -1 }),

@@ -170,16 +170,42 @@ export interface FiscalLoadOptions {
   env?: Record<string, string | undefined>;
 }
 
+/** Variable d'environnement qui porte la configuration d'une année : `FISCAL_ANNEE_2027`. */
+export function fiscalYearEnvName(year: number): string {
+  return `FISCAL_ANNEE_${year}`;
+}
+
+/**
+ * Configuration d'une année : la variable `FISCAL_ANNEE_<année>` (le JSON tel quel) **d'abord**,
+ * puis le fichier `<dir>/<année>.json`, sinon une année vide.
+ *
+ * La variable existe parce que ces chiffres (intérêts d'emprunt, amortissements, taxe
+ * foncière, CA d'un autre bien) n'ont rien à faire dans un dépôt public : même cascade que
+ * l'archive des réservations (variable → fichier local → rien). Un JSON illisible lève : une
+ * estimation fiscale ne retombe jamais en silence sur une autre source.
+ */
 export function loadFiscalYearConfig(
   year: number,
-  options: Pick<FiscalLoadOptions, "dir">,
+  options: Pick<FiscalLoadOptions, "dir" | "env">,
 ): FiscalYearConfig {
-  const filePath = path.join(options.dir, `${year}.json`);
-  if (!fs.existsSync(filePath)) {
-    return { annee: year, biens: [], constantes: DEFAULT_CONSTANTES };
+  const fromEnv = (options.env ?? process.env)[fiscalYearEnvName(year)];
+  let raw: string;
+  if (fromEnv && fromEnv.trim() !== "") {
+    raw = fromEnv;
+  } else {
+    const filePath = path.join(options.dir, `${year}.json`);
+    if (!fs.existsSync(filePath)) {
+      return { annee: year, biens: [], constantes: DEFAULT_CONSTANTES };
+    }
+    raw = fs.readFileSync(filePath, "utf-8");
   }
-  const raw = fs.readFileSync(filePath, "utf-8");
-  const parsed = JSON.parse(raw) as Partial<FiscalYearConfig>;
+  let parsed: Partial<FiscalYearConfig>;
+  try {
+    parsed = JSON.parse(raw) as Partial<FiscalYearConfig>;
+  } catch {
+    // Jamais le contenu dans le message : il porte des montants privés.
+    throw new Error(`Configuration fiscale ${year} illisible (JSON invalide).`);
+  }
   return {
     annee: parsed.annee ?? year,
     biens: parsed.biens ?? [],
