@@ -199,6 +199,8 @@ deux validations.
 | — | Factures — **bilingues français / anglais** (`InvoicePayload.language`, `defaultInvoiceLanguage`, `InvoiceMentions.en` requis) : jamais d'anglais seul | `le-douanier`, `le-percepteur` | **`v4.0.0`** — `InvoiceMentions.en` requis casse le `tsc` de Barbusse |
 | — | Blog — **contrôle des liens internes des articles** (`testing/blog-links` : `auditBlogLinks`, `formatBlogLinkIssues`) : lien mort, mauvaise langue, archive, page interdite, et au moins un lien par article vers une page qui vend | `le-douanier`, `poisson-babel` | `v4.1.0` |
 | — | Taxe de séjour — **assiette hors taxe** (la ligne de taxe que Beds24 met dans `price` est retirée) ; fiscal — **`FISCAL_ANNEE_<année>`** avant le fichier ; factures — **`legalIdentity`** (EI, SIREN) et **`professionalTerms`** (client pro) | `le-douanier`, `le-percepteur` | `v4.3.0` |
+| — | Beds24 — **sauvegarde du compte** (`lib/beds24-backup.ts` : `runBeds24Backup`, magasin privé injecté, garde-fou de la moitié, rétention) : Albiez n'en avait pas (audit du 09/12/2026, N1) | `le-douanier`, `champollion`, `le-dahu` | `v4.4.0` |
+| — | Barbusse — route `beds24-backup` sur `runBeds24Backup` du socle, retrait de sa copie (`lib/beds24-backup.ts`) | `chef-de-stand` | à faire |
 | — | Veille des dates d'événements (`lib/events-watch.ts`) | — | `v0.7.0` |
 
 Plan détaillé : `C:\Users\alexa\.claude\plans\cheerful-toasting-rivest.md`.
@@ -1195,6 +1197,7 @@ valeurs de son propre code, et `tests/deploy/deploy.test.ts` qui appelle `define
 | `config/deploy-site.ts`, `config/policies.ts` | `DeploySite` (tout ce qui est propre à un site est facultatif ⇒ `skip`, jamais un vert), `CancellationPolicy`, `PaymentPolicy`. Formes seules. |
 | `lib/alert-state.ts` | `nextAlertState` : open / persist / escalate / recover, pur. `alertInputs` (dans `run`) reporte les échecs qu'un passage n'a pas re-contrôlés : sans lui, un `vital` horaire « rétablirait » un échec `full` chaque heure. Depuis v4.2.0, il reporte aussi les attentes (`pending`) au statut `unchecked`. |
 | `lib/alert-memory.ts` | v4.2.0 — `createAlertMemory(store, { prefix })` : `nextAlertState` sur un magasin injecté, `report` (règle des deux relevés), `confirmedIds`, `firstTime`, `withPassLock`. Échec ouvert si le magasin est illisible. |
+| `lib/beds24-backup.ts` | v4.4.0 — `runBeds24Backup({ fetchAll, store, today, dry?, prefix?, keep? })` : tout le compte gzippé vers un magasin **privé** injecté (`BackupStore` : `list`, `put`, `del`), nom `AAAA-MM-JJ_N.json.gz`, refus sous la moitié de la précédente (rien d'effacé), une sauvegarde par jour (le passage suivant remplace celle du jour), rétention `keep` (8) sur les seuls fichiers au format, posés directement sous le préfixe (`parseBackupName`). Résultat et erreurs (`BackupError`) : des comptes, jamais une donnée. `backupSummary` pour ntfy. |
 | `lib/heartbeat.ts` | `recordHeartbeat`, `overdueCrons`, `overdueWithGrace` (v3.38.0 : délai de grâce au démarrage, clé `watched-since` sans expiration — le magasin passé ne doit pas expirer ses écritures), `heartbeatResponse` — un **nombre** de tâches en retard, jamais un nom (« la synchro de la serrure est en retard » renseignerait un cambrioleur). Magasin injecté. |
 | `.github/workflows/deploy-checks.yml` | `workflow_call`, appelé **par SHA**, secrets un par un, `npm ci` sans secret, issue publique `surveillance-ko` sans détail, ntfy sur changement d'état, alerte si aucun run vert depuis N heures. |
 
@@ -1715,6 +1718,24 @@ tout identifiant de plus de 10 / 7 caractères — chez Albiez comme chez Barbus
   `_T`, la boucle des copies de test reviendrait et le départage redeviendrait aveugle.
 - Correctif : aucune signature publique ne change. Les deux sites montent sans modification de code
   (ils n'écrivent aucun code `MSG_` en dur) ; leur `validateTemplates` couvre leurs identifiants.
+
+### v4.4.0 — Sauvegarde Beds24 commune (2026-12-12)
+
+Constat N1 de l'audit d'Albiez (09/12/2026, relu par Fable) : Barbusse sauvegarde son compte
+Beds24 chaque semaine depuis le 2026-11-07, Albiez jamais. Le cœur de la route de Barbusse passe
+dans le socle, sans `@vercel/blob` ni Beds24 : le site fournit la lecture et le magasin.
+
+- **`lib/beds24-backup.ts`** (ajout seul) : `runBeds24Backup`, `previousCount`, `backupFloor`,
+  `BACKUP_NAME`, `BackupError`, `backupSummary`. Mêmes règles que Barbusse : stockage privé,
+  aucun contenu dans le résultat, garde-fou de la moitié, rétention. Deux durcissements : la
+  rétention ne compte et n'efface que les fichiers au format posés directement sous le préfixe,
+  et garde une sauvegarde par jour (deux passages le même jour avec un nombre différent ne
+  laissent plus deux fichiers) ; une date ou une rétention invalide est refusée avant de lire
+  Beds24. Les échecs de lecture, d'écriture et de rétention sont des `BackupError` nommant l'étape.
+- **Albiez** : route `/api/cron/beds24-backup`. **Barbusse** : rien ne change dans cette version.
+  **Lot à faire** (feuille de route) : passer sa route sur `runBeds24Backup` et retirer son
+  `lib/beds24-backup.ts`, qui n'a pas les deux durcissements ci-dessus ; validé par
+  `chef-de-stand` à la montée de version.
 
 ### v4.3.0 — Assiette de la taxe de séjour, fiscal hors dépôt, mentions légales des factures (2026-12-11)
 
