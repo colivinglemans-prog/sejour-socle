@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { validateTemplates } from "../../lib/guest-messaging/validate";
 import { sendNow, sendPlanned, type DispatchDeps } from "../../lib/guest-messaging/dispatch";
 import { planMessages } from "../../lib/guest-messaging/schedule";
@@ -71,6 +71,10 @@ function harness(b: MessagingBooking, over: Partial<DispatchDeps> = {}) {
 }
 
 const NOW = new Date("2026-12-06T10:00:00Z");
+// Horloge figée sur NOW : la trace d'envoi prend l'heure réelle si elle est plus récente (v3.18.1),
+// ce test ne doit pas dépendre du jour où il tourne (il a cassé une fois la date du 06/12 passée).
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
+afterEach(() => { vi.useRealTimers(); });
 const LIVE = { arrivee: "live", depart: "live" } as const;
 
 describe("envoi", () => {

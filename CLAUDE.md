@@ -2609,3 +2609,19 @@ durcissements de `lib/auth.ts` et le contrôle d'origine de `guard.deny`, tous s
   sixième recevrait 429 au lieu de 401 — sans conséquence au rythme actuel, à garder en tête si
   un site branche la limite et relance les contrôles en rafale.
 - Tests : `tests/auth.test.ts`.
+
+### v4.5.0 — alerte « message non envoyé », récapitulatif de facture
+
+Demandé par l'hôte le 2026-12-13 (« tous les messages en réel, avec une alerte si un message n'est pas
+envoyé »), plan relu par Fable.
+
+- `lib/guest-messaging/alerts.ts` — `undeliveredFindings` (pure) : à partir du plan et des résultats
+  d'un passage, les constats à signaler pour les modèles en `live` : `missed` (seulement si l'échéance
+  suit le passage en live, `liveSince`, et la création de la réservation), `undeliverable` (aucun
+  canal ou e-mail, séjours à venir, une fois par réservation), `blocked` (sauf `awaiting-payment`),
+  `code-day` (code absent ou bloqué le jour de l'arrivée), `failed` (`retryable` pour la règle des
+  deux relevés), `orphan`. Chaque constat porte une clé et une durée de mémoire jusqu'à la fin du
+  séjour : le site dédoublonne et envoie. `nextLiveSince` tient la table (posée, gardée, effacée hors live).
+- `paymentSummary(invoiceItems)` — total, payé, reste dû, `hasPayment` (lignes `payment` = paiements).
+- Tests datés : horloge figée (`vi.useFakeTimers({ toFake: ["Date"] })`), deux tests avaient cassé une
+  fois leur date fixe passée.
