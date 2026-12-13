@@ -76,6 +76,8 @@ describe("blocages, échecs, orphelins, code du jour", () => {
   it("échec : retryable selon le motif", () => {
     const f = run({ results: [{ bookingId: 1001, templateId: "depart", outcome: "failed", reason: "reload" }, { bookingId: 1001, templateId: "arrivee", outcome: "failed", reason: "send" }] });
     expect(f.map((x) => [x.kind, x.retryable])).toEqual([["failed", true], ["failed", false]]);
+    // recheck survient après la trace : jamais rejoué, donc pas retryable.
+    expect(run({ results: [{ bookingId: 1001, templateId: "depart", outcome: "failed", reason: "recheck" }] })[0]!.retryable).toBe(false);
   });
   it("orphelin : alerte", () => {
     const f = run({ plan: [{ bookingId: 1001, templateId: "arrivee", state: { kind: "orphan", at: "2026-12-05T15:00:00Z" } }] });

@@ -44,7 +44,9 @@ export interface UndeliveredFinding {
 /** Motifs d'un blocage qui ne signalent rien d'anormal : un état d'attente prévu. */
 const SILENT_BLOCKS = new Set(["awaiting-payment"]);
 /** Échecs rejoués d'eux-mêmes au passage suivant. */
-const RETRYABLE_FAILURES = new Set(["reload", "ready", "reserve", "recheck", "record"]);
+// Pas `recheck` : il survient après la pose de la trace `pending` (`dispatch.ts`), le message
+// devient orphelin et n'est jamais rejoué — il doit alerter tout de suite (relevé par le-dahu).
+const RETRYABLE_FAILURES = new Set(["reload", "ready", "reserve", "record"]);
 /** Blocages qui veulent dire « le code n'est pas prêt ». */
 const CODE_BLOCKS = new Set(["pin-not-on-lock", "no-access-code"]);
 
