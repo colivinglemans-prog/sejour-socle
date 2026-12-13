@@ -114,6 +114,9 @@ describe("paymentSummary", () => {
   it("charges moins paiements, au centime", () => {
     expect(paymentSummary([{ type: "charge", qty: 2, amount: 100.005 }, { type: "charge", lineTotal: 40 }, { type: "payment", amount: -72.3 }])).toEqual({ total: 240.01, paid: 72.3, due: 167.71, hasPayment: true });
   });
+  it("un remboursement diminue le payé", () => {
+    expect(paymentSummary([{ type: "charge", qty: 1, amount: 500 }, { type: "payment", amount: -500 }, { type: "payment", amount: 100 }])).toEqual({ total: 500, paid: 400, due: 100, hasPayment: true });
+  });
   it("sans paiement, sans facture", () => {
     expect(paymentSummary([{ type: "charge", qty: 1, amount: 500 }])).toEqual({ total: 500, paid: 0, due: 500, hasPayment: false });
     expect(paymentSummary(undefined)).toEqual({ total: 0, paid: 0, due: 0, hasPayment: false });

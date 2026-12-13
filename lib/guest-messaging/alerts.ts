@@ -174,16 +174,20 @@ export function paymentSummary(
   const lineTotal = (it: { qty?: number; amount?: number; lineTotal?: number }) =>
     typeof it.lineTotal === "number" ? it.lineTotal : (it.qty ?? 1) * (it.amount ?? 0);
   let total = 0;
-  let paid = 0;
+  let payments = 0;
   let hasPayment = false;
   for (const it of items ?? []) {
     if ((it.type ?? "").toLowerCase() === "payment") {
-      paid += Math.abs(lineTotal(it));
+      // Somme signée : un remboursement (signe opposé) diminue le payé au lieu de l'augmenter
+      // (relevé par chef-de-stand). Le signe des paiements varie selon la source : on prend la
+      // valeur absolue du total, pas de chaque ligne.
+      payments += lineTotal(it);
       hasPayment = true;
     } else {
       total += lineTotal(it);
     }
   }
+  const paid = Math.abs(payments);
   const r = (n: number) => Math.round(n * 100) / 100;
   return { total: r(total), paid: r(paid), due: r(Math.max(0, total - paid)), hasPayment };
 }
