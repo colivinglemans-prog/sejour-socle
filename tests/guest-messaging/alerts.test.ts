@@ -81,6 +81,15 @@ describe("blocages, échecs, orphelins, code du jour", () => {
     const f = run({ plan: [{ bookingId: 1001, templateId: "arrivee", state: { kind: "orphan", at: "2026-12-05T15:00:00Z" } }] });
     expect(f.map((x) => x.kind)).toEqual(["orphan"]);
   });
+  it("orphelin d'un séjour terminé : rien (sinon réalerte à chaque heure)", () => {
+    const f = run({ bookings: [booking({ arrival: "2026-11-01", departure: "2026-11-03" })], plan: [{ bookingId: 1001, templateId: "arrivee", state: { kind: "orphan", at: "2026-11-01T15:00:00Z" } }] });
+    expect(f).toEqual([]);
+  });
+  it("le jour vient de `now`, pas de l'horloge", () => {
+    vi.setSystemTime(new Date("2027-03-01T09:00:00Z"));
+    const p: PlannedMessage = { bookingId: 1001, templateId: "arrivee", state: { kind: "excluded", reason: "info-item" } };
+    expect(run({ plan: [p] }).map((x) => x.kind)).toEqual(["code-day"]);
+  });
   it("mémoire conseillée : jusqu'à la fin du séjour", () => {
     const f = run({ plan: [{ bookingId: 1001, templateId: "arrivee", state: { kind: "orphan", at: "2026-12-05T15:00:00Z" } }] });
     // départ 13/12 + 2 j, minuit Paris = 14/12 23:00Z ; depuis le 10/12 09:00Z.

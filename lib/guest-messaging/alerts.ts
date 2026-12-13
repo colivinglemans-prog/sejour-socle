@@ -13,13 +13,14 @@
  *   et à la création de la réservation — ni la bascule, ni une réservation lointaine, ni une date
  *   inconnue ne déclenchent d'alerte ; `liveSince` absent ou illisible = pas d'alerte `missed` ;
  * - `undeliverable` (aucun canal, aucune adresse) pour les séjours à venir ou en cours seulement,
- *   une fois par réservation et par motif, tous modèles confondus ;
+ *   une fois par réservation et par motif, tous modèles confondus — `no-transport`/`no-email`
+ *   passent avant la butée `stay-over` dans `messageState`, d'où ce filtre ; même filtre pour
+ *   `orphan`, qui passe avant toute éligibilité ;
  * - `code-day` : un code encore absent ou bloqué **le jour de l'arrivée** a sa propre clé, pour
  *   relancer ce jour-là même si un blocage a déjà été signalé à J-5 ;
  * - `failed` porte `retryable` : les échecs rejoués d'eux-mêmes (relecture, vérification du site,
  *   écriture du registre) restent soumis par le site à la règle des deux relevés.
  */
-import { todayParis } from "../time";
 import type { DispatchItemResult } from "./dispatch";
 import { addDays, parisAt } from "./schedule";
 import type { MessageTemplate, MessagingBooking, PlannedMessage, TemplateMode } from "./types";
@@ -73,7 +74,8 @@ export interface UndeliveredInput {
 
 export function undeliveredFindings(input: UndeliveredInput): UndeliveredFinding[] {
   const { now } = input;
-  const today = todayParis();
+  // Jour de Paris tiré de `now`, pas de l'horloge : la fonction reste pure et testable.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(now);
   const byId = new Map(input.bookings.map((b) => [b.id, b]));
   const label = new Map(input.templates.map((t) => [t.id, t.label]));
   const tpl = new Map(input.templates.map((t) => [t.id, t]));
@@ -104,6 +106,9 @@ export function undeliveredFindings(input: UndeliveredInput): UndeliveredFinding
       if (!Number.isNaN(created) && created > due) continue;
       push({ kind: "missed", key: `missed:${p.bookingId}:${p.templateId}`, bookingId: p.bookingId, templateId: p.templateId, line: line(p.bookingId, p.templateId, "jamais envoyé, l'heure limite est passée") }, b);
     } else if (s.kind === "orphan") {
+      // `orphan` précède l'éligibilité et la butée `stay-over` dans `messageState` : sans ce filtre,
+      // un orphelin d'un séjour terminé (mémoire plancher 1 h) réalerterait à chaque heure.
+      if (!upcoming(b)) continue;
       push({ kind: "orphan", key: `orphan:${p.bookingId}:${p.templateId}`, bookingId: p.bookingId, templateId: p.templateId, line: line(p.bookingId, p.templateId, "envoi commencé, jamais confirmé : à vérifier dans le fil") }, b);
     } else if (s.kind === "excluded") {
       if ((s.reason === "no-transport" || s.reason === "no-email") && upcoming(b)) {
