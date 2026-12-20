@@ -1199,7 +1199,7 @@ valeurs de son propre code, et `tests/deploy/deploy.test.ts` qui appelle `define
 | `lib/alert-memory.ts` | v4.2.0 — `createAlertMemory(store, { prefix })` : `nextAlertState` sur un magasin injecté, `report` (règle des deux relevés), `confirmedIds`, `firstTime`, `withPassLock`. Échec ouvert si le magasin est illisible. |
 | `lib/beds24-backup.ts` | v4.4.0 — `runBeds24Backup({ fetchAll, store, today, dry?, prefix?, keep? })` : tout le compte gzippé vers un magasin **privé** injecté (`BackupStore` : `list`, `put`, `del`), nom `AAAA-MM-JJ_N.json.gz`, refus sous la moitié de la précédente (rien d'effacé), une sauvegarde par jour (le passage suivant remplace celle du jour), rétention `keep` (8) sur les seuls fichiers au format, posés directement sous le préfixe (`parseBackupName`). Résultat et erreurs (`BackupError`) : des comptes, jamais une donnée. `backupSummary` pour ntfy. |
 | `lib/heartbeat.ts` | `recordHeartbeat`, `overdueCrons`, `overdueWithGrace` (v3.38.0 : délai de grâce au démarrage, clé `watched-since` sans expiration — le magasin passé ne doit pas expirer ses écritures), `heartbeatResponse` — un **nombre** de tâches en retard, jamais un nom (« la synchro de la serrure est en retard » renseignerait un cambrioleur). Magasin injecté. |
-| `.github/workflows/deploy-checks.yml` | `workflow_call`, appelé **par SHA**, secrets un par un, `npm ci` sans secret, issue publique `surveillance-ko` sans détail, ntfy sur changement d'état, alerte si aucun run vert depuis N heures. |
+| `.github/workflows/deploy-checks.yml` | `workflow_call`, appelé **par SHA**, secrets un par un, `npm ci` sans secret, issue publique `surveillance-ko` sans détail, ntfy sur changement d'état, alerte si aucun run vert depuis N heures ; `confirm_run_status` (v4.6.0) garde le run vert sur un premier échec non confirmé. |
 
 Nouvel export `./testing/*` ; vitest en peerDependency facultative. Pièges payés pendant le lot :
 vitest définit lui-même `BASE_URL="/"` (d'où `DEPLOY_BASE_URL`) ; Beds24 ne renvoie jamais les
@@ -2625,3 +2625,19 @@ envoyé »), plan relu par Fable.
 - `paymentSummary(invoiceItems)` — total, payé, reste dû, `hasPayment` (lignes `payment` = paiements).
 - Tests datés : horloge figée (`vi.useFakeTimers({ toFake: ["Date"] })`), deux tests avaient cassé une
   fois leur date fixe passée.
+
+### v4.6.0 — Run de surveillance vert sur un premier échec non confirmé (2026-12-20)
+
+Demandé par l'hôte le 2026-12-20 (« alerte seulement après 2 échecs de suite ») : la règle des deux
+relevés (v4.2.0) tenait déjà pour l'issue et ntfy, mais le job passait au rouge dès le premier échec, et
+GitHub envoie un e-mail à chaque run rouge (7 e-mails pour Albiez du 14 au 19/12, Beds24 qui répond mal
+une fois puis bien au passage suivant).
+
+- `.github/workflows/deploy-checks.yml` — entrée `confirm_run_status` (booléen, `false` par défaut) :
+  avec `alert`, l'étape « Résultat » laisse le run **vert avec un avertissement** quand chaque contrôle
+  KO du passage est un premier échec en attente (`alert.state.pending`) et qu'aucun n'est confirmé.
+  Reste rouge : échec confirmé, contrôle non bloquant KO, suite plantée sans contrôle KO, rapport ou
+  état d'alerte absent, préversion. **Réservé à la surveillance planifiée** : le post-déploiement garde
+  la valeur par défaut, un déploiement doit rester rouge dès le premier échec.
+- Effet de bord voulu : la vérification « la surveillance a sauté » (`max_green_age_hours`) compte ces
+  runs comme verts — les contrôles ont bien tourné.

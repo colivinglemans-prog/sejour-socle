@@ -51,6 +51,10 @@ on:
         description: "Environnement du déploiement (`deployment_status.environment` : Production, Preview…). Hors production, les contrôles qui interrogent Beds24 sont sautés (v4.2.0). Vide = comportement d'avant"
         type: string
         default: ""
+      confirm_run_status:
+        description: "Run rouge seulement quand un échec est confirmé (deux passages KO de suite) ; un premier échec laisse le run vert avec un avertissement (v4.6.0). À réserver à la surveillance planifiée : un contrôle post-déploiement doit rester rouge dès le premier échec"
+        type: boolean
+        default: false
       node_version:
         type: string
         default: "24"
@@ -155,9 +159,34 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # Règle des deux relevés appliquée aussi au statut du run (v4.6.0, `confirm_run_status`) :
+      # GitHub envoie un e-mail à chaque run rouge, et un premier échec non confirmé (Beds24 qui
+      # répond mal une fois) n'en mérite pas. Le run reste rouge quand l'état d'alerte manque
+      # (rapport absent, préversion, alerte coupée). Limite connue : un test vitest qui échoue
+      # hors des contrôles (« aucun résultat », délai de la suite) pendant qu'un contrôle attend
+      # sa confirmation passerait vert ; cas improbable, accepté (relecture le-douanier, v4.6.0).
       - name: Résultat
         if: steps.run.outcome == 'failure'
-        run: exit 1
+        env:
+          CONFIRM_RUN_STATUS: ${{ inputs.confirm_run_status && inputs.alert }}
+          REPORT: ${{ runner.temp }}/deploy-report.json
+        run: |
+          if [ "$CONFIRM_RUN_STATUS" = "true" ] && [ -f "$REPORT" ]; then
+            # Vert seulement si chaque échec du passage est un premier échec en attente (`pending`)
+            # et qu'aucun n'est confirmé. Une suite en échec sans contrôle KO garde le rouge.
+            only_pending=$(jq -r '
+              if .production == false or .alert == null then "no"
+              elif (.failingIds | length) == 0 then "no"
+              elif (.alert.failingIds | length) > 0 then "no"
+              elif ((.alert.state.pending // {}) as $p | all(.failingIds[]; . as $id | $p | has($id))) then "yes"
+              else "no" end' "$REPORT" || echo no)
+            if [ "$only_pending" = "yes" ]; then
+              ids=$(jq -r '.failingIds | join(", ")' "$REPORT")
+              echo "::warning title=Premier échec, à confirmer::${ids} — le run passe au rouge si le prochain passage échoue aussi."
+              exit 0
+            fi
+          fi
+          exit 1
 
   alert:
     name: alerte
