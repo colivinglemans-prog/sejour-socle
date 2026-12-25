@@ -1343,7 +1343,8 @@ dans le socle (règle 6 respectée).
   anonymise les rares), période précédente, série quotidienne complétée des jours vides,
   top 50 requêtes / 25 pages / 15 pays / appareils. `searchConsoleWindows` (pure, testée) :
   fin à `today − GSC_DATA_LAG_DAYS` (3), et `previous: null` quand la fenêtre précédente sort
-  des `GSC_RETENTION_MONTHS` (16) — cas des 12 mois. `listSearchConsoleSites` pour diagnostiquer
+  des `GSC_RETENTION_MONTHS` (16) — cas des 12 mois. Périodes : `SEARCH_CONSOLE_PERIODS`
+  (7 depuis v4.7.0, 28 par défaut, 90, 365), lues par `parseSearchConsolePeriod`. `listSearchConsoleSites` pour diagnostiquer
   une propriété mal nommée. Le lib ne lit **aucune** variable d'environnement.
 - `components/SearchConsoleDashboard.tsx` — même grammaire que `StatsDashboard` ; `accent`
   **obligatoire** (aucun site n'hérite du rose de l'autre), erreur en bandeau, jamais des zéros.
@@ -2641,3 +2642,18 @@ une fois puis bien au passage suivant).
   la valeur par défaut, un déploiement doit rester rouge dès le premier échec.
 - Effet de bord voulu : la vérification « la surveillance a sauté » (`max_green_age_hours`) compte ces
   runs comme verts — les contrôles ont bien tourné.
+
+### v4.7.0 — Référencement : période « 7 jours » (2026-12-25)
+
+Demandé par l'hôte le 2026-12-25 : voir sur la page « Référencement » l'effet d'une modification
+récente, que la fenêtre de 28 jours dilue.
+
+- `lib/search-console.ts` — `SEARCH_CONSOLE_PERIODS` passe à `[7, 28, 90, 365]`. Rien d'autre à
+  changer : `parseSearchConsolePeriod` (liste blanche, repli sur 28) et `searchConsoleWindows` sont
+  génériques. La semaine s'arrête trois jours avant aujourd'hui comme les autres fenêtres (donnée
+  consolidée), et se compare aux sept jours d'avant, bien dans les seize mois conservés.
+- `components/SearchConsoleDashboard.tsx` — bouton « 7 jours » en tête, avant « 28 jours » ; la
+  période par défaut reste 28 jours.
+- Mineure : valeur ajoutée à une union, aucune signature changée. Les routes des deux sites passent
+  `?days=` à `parseSearchConsolePeriod` sans liste à elles : la montée de tag suffit. Avant la
+  montée, `?days=7` retombe sur 28 jours, sans erreur.

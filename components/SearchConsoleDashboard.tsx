@@ -39,6 +39,7 @@ import { longDate, shortDate } from "./stats/format";
 
 /** Les périodes sont redites ici plutôt qu'importées : voir l'`import type` ci-dessus. */
 const PERIODS: { value: SearchConsolePeriod; label: string }[] = [
+  { value: 7, label: "7 jours" },
   { value: 28, label: "28 jours" },
   { value: 90, label: "3 mois" },
   { value: 365, label: "12 mois" },

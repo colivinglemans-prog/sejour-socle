@@ -30,8 +30,11 @@ export const GSC_DATA_LAG_DAYS = 3;
 /** Google ne conserve que seize mois de données : au-delà, une requête rend zéro, pas une erreur. */
 export const GSC_RETENTION_MONTHS = 16;
 
-/** Les fenêtres proposées à l'écran, en jours. */
-export const SEARCH_CONSOLE_PERIODS = [28, 90, 365] as const;
+/**
+ * Les fenêtres proposées à l'écran, en jours. 7 jours (v4.7.0) : voir l'effet d'une modification
+ * récente, que 28 jours diluent ; même latence de trois jours, donc une semaine consolidée.
+ */
+export const SEARCH_CONSOLE_PERIODS = [7, 28, 90, 365] as const;
 export type SearchConsolePeriod = (typeof SEARCH_CONSOLE_PERIODS)[number];
 
 /** Une fenêtre de jours calendaires, bornes **incluses**, au format `YYYY-MM-DD`. */

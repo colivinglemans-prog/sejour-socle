@@ -28,6 +28,12 @@ describe("searchConsoleWindows", () => {
     expect(previous).toBeNull();
   });
 
+  it("7 jours : même latence, période précédente des sept jours d'avant", () => {
+    const { current, previous } = searchConsoleWindows("2026-11-08", 7);
+    expect(current).toEqual({ start: "2026-10-30", end: "2026-11-05" });
+    expect(previous).toEqual({ start: "2026-10-23", end: "2026-10-29" });
+  });
+
   it("3 mois : la période précédente reste dans les 16 mois", () => {
     expect(searchConsoleWindows("2026-11-08", 90).previous).toEqual({
       start: "2026-05-10",
@@ -49,10 +55,13 @@ describe("gscEarliestDate", () => {
 });
 
 describe("parseSearchConsolePeriod", () => {
-  it("accepte 28, 90, 365 et retombe sur 28 sinon", () => {
+  it("accepte 7, 28, 90, 365 et retombe sur 28 sinon", () => {
+    expect(parseSearchConsolePeriod("7")).toBe(7);
+    expect(parseSearchConsolePeriod("28")).toBe(28);
     expect(parseSearchConsolePeriod("90")).toBe(90);
     expect(parseSearchConsolePeriod("365")).toBe(365);
-    expect(parseSearchConsolePeriod("7")).toBe(28);
+    expect(parseSearchConsolePeriod("14")).toBe(28);
+    expect(parseSearchConsolePeriod("abc")).toBe(28);
     expect(parseSearchConsolePeriod(null)).toBe(28);
   });
 });
